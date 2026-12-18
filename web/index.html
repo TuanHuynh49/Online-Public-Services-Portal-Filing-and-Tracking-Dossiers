@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Online Public Services Portal — Filing &amp; Tracking Dossiers</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Header: Tiêu đề hệ thống & nhãn kiến trúc Serverless -->
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="hero-badge">AWS Serverless · API Gateway · Lambda · Step Functions · DynamoDB · S3 · SNS</div>
+      <h1>Online Public Services Portal</h1>
+      <p>Electronic Dossier Submission, Inter-Departmental Workflow &amp; Real-Time Status Tracking</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Thanh chuyển đổi 3 luồng cốt lõi tương ứng sơ đồ kiến trúc -->
+    <nav class="tabs" aria-label="Portal Navigation">
+      <button type="button" class="tab-btn active" data-tab="submit-tab">
+        <span class="tab-step">Step 3–5</span>
+        <span class="tab-title">Submit Dossier</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="track-tab">
+        <span class="tab-step">Flow A</span>
+        <span class="tab-title">Track Status</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="review-tab">
+        <span class="tab-step">Step 11–13</span>
+        <span class="tab-title">Officer Review</span>
+      </button>
+    </nav>
+
+    <!-- ================================================================
+         TAB 1: SUBMIT DOSSIER (Citizen -> S3 Presigned URL -> API Submit)
+         ================================================================ -->
+    <section id="submit-tab" class="tab-content active card">
+      <div class="card-header">
+        <div>
+          <h2>Submit a New Administrative Dossier</h2>
+          <p class="subtitle">Attachments are uploaded directly to private S3 via a temporary Presigned URL.</p>
+        </div>
+        <span class="pill-tag">Citizen Portal</span>
+      </div>
+
+      <form id="submit-form" class="form-grid">
+        <div class="field">
+          <label for="full_name">Full Name <span class="req">*</span></label>
+          <input type="text" id="full_name" placeholder="e.g., Nguyen Van A" required />
+        </div>
+
+        <div class="field">
+          <label for="phone">Phone Number <span class="req">*</span></label>
+          <input type="tel" id="phone" placeholder="e.g., 0901234567" required />
+        </div>
+
+        <div class="field field-full">
+          <label for="email">Email Address (for SNS Status Notifications) <span class="req">*</span></label>
+          <input type="email" id="email" placeholder="e.g., citizen@example.com" required />
+        </div>
+
+        <div class="field">
+          <label for="procedure_type">Procedure Type <span class="req">*</span></label>
+          <select id="procedure_type" required>
+            <option value="Business License">Business License</option>
+            <option value="Birth Certificate">Birth Certificate</option>
+            <option value="Construction Permit">Construction Permit</option>
+            <option value="Land Use Certificate">Land Use Certificate</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="department">Processing Department <span class="req">*</span></label>
+          <select id="department" required>
+            <option value="Department of Planning">Department of Planning</option>
+            <option value="Department of Justice">Department of Justice</option>
+            <option value="Department of Construction">Department of Construction</option>
+            <option value="Department of Natural Resources">Department of Natural Resources</option>
+          </select>
+        </div>
+
+        <div class="field field-full">
+          <label for="attachment">Supporting Document (PDF / PNG / JPG)</label>
+          <div class="file-dropzone" id="file-dropzone">
+            <input type="file" id="attachment" accept=".pdf,.png,.jpg,.jpeg" />
+            <div class="file-dropzone-text" id="file-info">
+              <strong>Click to select a file</strong> or drag &amp; drop here (PDF, PNG, JPG)
+            </div>
+          </div>
+        </div>
+
+        <div class="field-full form-actions">
+          <button type="submit" class="btn btn-primary" id="submit-btn">
+            Submit Dossier
+          </button>
+        </div>
+      </form>
+
+      <div id="submit-result" class="result-box hidden"></div>
+    </section>
+
+    <!-- ================================================================
+         TAB 2: TRACK DOSSIER (Flow A: Query Dossiers + ProcessingLogs)
+         ================================================================ -->
+    <section id="track-tab" class="tab-content card">
+      <div class="card-header">
+        <div>
+          <h2>Track Dossier Status &amp; History</h2>
+          <p class="subtitle">Real-time lookup from DynamoDB (<code>Dossiers</code> &amp; <code>ProcessingLogs</code>).</p>
+        </div>
+        <span class="pill-tag">Lookup</span>
+      </div>
+
+      <form id="track-form" class="search-bar">
+        <input
+          type="text"
+          id="track_code"
+          placeholder="Enter Dossier Code (e.g., HS-20261217-0001)"
+          required
+        />
+        <button type="submit" class="btn btn-primary" id="track-btn">Track Dossier</button>
+      </form>
+
+      <div id="track-result" class="result-box hidden"></div>
+    </section>
+
+    <!-- ================================================================
+         TAB 3: OFFICER REVIEW (Step 11-13: SendTaskSuccess Callback)
+         ================================================================ -->
+    <section id="review-tab" class="tab-content card">
+      <div class="card-header">
+        <div>
+          <h2>Officer Review Decision</h2>
+          <p class="subtitle">Resumes the paused AWS Step Functions workflow via <code>SendTaskSuccess</code>.</p>
+        </div>
+        <span class="pill-tag pill-officer">Officer Panel</span>
+      </div>
+
+      <form id="review-form" class="form-grid">
+        <div class="field">
+          <label for="review_code">Dossier Code <span class="req">*</span></label>
+          <input type="text" id="review_code" placeholder="e.g., HS-20261217-0001" required />
+        </div>
+
+        <div class="field">
+          <label for="decision">Decision <span class="req">*</span></label>
+          <select id="decision" required>
+            <option value="APPROVED">APPROVED — Approve Dossier</option>
+            <option value="REJECTED">REJECTED — Reject Dossier</option>
+          </select>
+        </div>
+
+        <div class="field field-full">
+          <label for="actor">Reviewing Officer Name <span class="req">*</span></label>
+          <input type="text" id="actor" placeholder="e.g., Officer Tran" required />
+        </div>
+
+        <div class="field field-full">
+          <label for="note">Review Note / Reason</label>
+          <textarea
+            id="note"
+            rows="3"
+            placeholder="Enter approval remarks or rejection reason (sent to applicant via SNS)..."
+          ></textarea>
+        </div>
+
+        <div class="field-full form-actions">
+          <button type="submit" class="btn btn-primary" id="review-btn">
+            Submit Decision
+          </button>
+        </div>
+      </form>
+
+      <div id="review-result" class="result-box hidden"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    Online Public Services Portal · Cloud Computing Project · AWS Learner Lab (<code>us-east-1</code>) · Simulated Data Only
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
