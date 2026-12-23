@@ -470,6 +470,7 @@ textarea:focus {
 
 /* ---------- Responsive ---------- */
 @media (max-width: 640px) {
+
   .form-grid,
   .summary-grid,
   .stepper {
@@ -496,6 +497,7 @@ textarea:focus {
 
 /* ---------- Responsive ---------- */
 @media (max-width: 640px) {
+
   .form-grid,
   .summary-grid,
   .stepper {
