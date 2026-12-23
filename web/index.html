@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Online Public Services Portal — Filing &amp; Tracking Dossiers</title>
   <link rel="stylesheet" href="style.css" />
 </head>
+
 <body>
   <!-- Header: Tiêu đề hệ thống & nhãn kiến trúc Serverless -->
   <header class="hero">
@@ -82,11 +84,11 @@
         </div>
 
         <div class="field field-full">
-          <label for="attachment">Supporting Document (PDF / PNG / JPG)</label>
+          <label for="attachment">Supporting Document (PDF only, max 5 MB)</label>
           <div class="file-dropzone" id="file-dropzone">
-            <input type="file" id="attachment" accept=".pdf,.png,.jpg,.jpeg" />
+            <input type="file" id="attachment" accept=".pdf,application/pdf" />
             <div class="file-dropzone-text" id="file-info">
-              <strong>Click to select a file</strong> or drag &amp; drop here (PDF, PNG, JPG)
+              <strong>Click to select a PDF file</strong> or drag &amp; drop here (PDF only, max 5 MB)
             </div>
           </div>
         </div>
@@ -108,18 +110,14 @@
       <div class="card-header">
         <div>
           <h2>Track Dossier Status &amp; History</h2>
-          <p class="subtitle">Real-time lookup from DynamoDB (<code>Dossiers</code> &amp; <code>ProcessingLogs</code>).</p>
+          <p class="subtitle">Real-time lookup from DynamoDB (<code>Dossiers</code> &amp; <code>ProcessingLogs</code>).
+          </p>
         </div>
         <span class="pill-tag">Lookup</span>
       </div>
 
       <form id="track-form" class="search-bar">
-        <input
-          type="text"
-          id="track_code"
-          placeholder="Enter Dossier Code (e.g., HS-20261217-0001)"
-          required
-        />
+        <input type="text" id="track_code" placeholder="Enter Dossier Code (e.g., HS-20261217-0001)" required />
         <button type="submit" class="btn btn-primary" id="track-btn">Track Dossier</button>
       </form>
 
@@ -159,11 +157,8 @@
 
         <div class="field field-full">
           <label for="note">Review Note / Reason</label>
-          <textarea
-            id="note"
-            rows="3"
-            placeholder="Enter approval remarks or rejection reason (sent to applicant via SNS)..."
-          ></textarea>
+          <textarea id="note" rows="3"
+            placeholder="Enter approval remarks or rejection reason (sent to applicant via SNS)..."></textarea>
         </div>
 
         <div class="field-full form-actions">
@@ -178,9 +173,11 @@
   </main>
 
   <footer class="footer">
-    Online Public Services Portal · Cloud Computing Project · AWS Learner Lab (<code>us-east-1</code>) · Simulated Data Only
+    Online Public Services Portal · Cloud Computing Project · AWS Learner Lab (<code>us-east-1</code>) · Simulated Data
+    Only
   </footer>
 
   <script src="app.js"></script>
 </body>
+
 </html>

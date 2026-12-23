@@ -3,6 +3,10 @@ import os
 import boto3
 
 DOSSIERS_TABLE_NAME = os.environ.get("DOSSIERS_TABLE", "Dossiers")
+ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*")
+
+MAX_ACTOR_LENGTH = 200
+MAX_NOTE_LENGTH = 1000
 
 dynamodb = boto3.resource("dynamodb")
 dossiers_table = dynamodb.Table(DOSSIERS_TABLE_NAME)
@@ -10,74 +14,100 @@ sfn_client = boto3.client("stepfunctions")
 
 
 def build_response(status_code, body):
-    # Trả về đúng định dạng HTTP cho API Gateway kèm header CORS
+    # Trả về chuẩn HTTP JSON cho API Gateway kèm CORS đọc từ biến môi trường ALLOWED_ORIGIN
+    origin = os.environ.get("ALLOWED_ORIGIN", ALLOWED_ORIGIN)
     return {
         "statusCode": status_code,
         "headers": {
             "Content-Type": "application/json",
-            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Headers": "Content-Type",
             "Access-Control-Allow-Methods": "POST,OPTIONS",
         },
         "body": json.dumps(body),
     }
 
+
 def lambda_handler(event, context):
+    # Hỗ trợ preflight CORS OPTIONS từ trình duyệt
+    http_method = (
+        (event.get("requestContext") or {}).get("http", {}).get("method")
+        or event.get("httpMethod")
+        or ""
+    ).upper()
+    if http_method == "OPTIONS":
+        return build_response(200, {"message": "OK"})
+
     # 1. Lấy dossier_code từ API Gateway (pathParameters) hoặc trực tiếp từ event khi test
     path_params = event.get("pathParameters") or {}
-    dossier_code = path_params.get("dossier_code") or event.get("dossier_code")
+    dossier_code = (path_params.get("dossier_code") or event.get("dossier_code") or "").strip()
 
-    # Đọc body (API Gateway gửi dạng chuỗi JSON, còn test trực tiếp có thể là dict)
+    # Đọc và kiểm tra định dạng JSON của body (trả 400 nếu JSON sai cú pháp)
     raw_body = event.get("body")
     if isinstance(raw_body, str):
-        body = json.loads(raw_body)
+        try:
+            body = json.loads(raw_body) if raw_body.strip() else {}
+        except json.JSONDecodeError:
+            return build_response(400, {"error": "Invalid JSON request body"})
     elif isinstance(raw_body, dict):
         body = raw_body
     else:
-        body = event
+        body = event if isinstance(event, dict) else {}
 
-    decision = (body.get("decision") or "").upper()
-    actor = body.get("actor", "Reviewing Officer")
-    note = body.get("note", "")
+    if not isinstance(body, dict):
+        return build_response(400, {"error": "Request body must be a JSON object"})
+
+    decision = str(body.get("decision") or "").strip().upper()
+    raw_actor = body.get("actor")
+    actor = "Reviewing Officer" if raw_actor is None else str(raw_actor).strip()
+    note = str(body.get("note") or "").strip()
 
     if not dossier_code:
-        return build_response(400, {"error": "Missing dossier_code"})
+        return build_response(400, {"error": "Missing required field: dossier_code"})
     if decision not in ("APPROVED", "REJECTED"):
         return build_response(400, {"error": "decision must be APPROVED or REJECTED"})
+    if not actor or len(actor) > MAX_ACTOR_LENGTH:
+        return build_response(400, {"error": f"actor must be between 1 and {MAX_ACTOR_LENGTH} characters"})
+    if len(note) > MAX_NOTE_LENGTH:
+        return build_response(400, {"error": f"note must not exceed {MAX_NOTE_LENGTH} characters"})
 
-    # 2. Đọc task_token từ bảng Dossiers
-    resp = dossiers_table.get_item(Key={"dossier_code": dossier_code})
-    item = resp.get("Item")
-    if not item:
-        return build_response(404, {"error": f"Dossier {dossier_code} not found"})
+    try:
+        # 2. Đọc task_token từ bảng Dossiers
+        resp = dossiers_table.get_item(Key={"dossier_code": dossier_code})
+        item = resp.get("Item")
+        if not item:
+            return build_response(404, {"error": f"Dossier {dossier_code} not found"})
 
-    task_token = item.get("task_token")
-    if not task_token:
-        return build_response(400, {"error": "Dossier is not waiting for review"})
+        task_token = item.get("task_token")
+        if not task_token:
+            return build_response(400, {"error": "Dossier is not waiting for review"})
 
-    # 3. Gửi kết quả kèm task_token để đánh thức Step Functions chạy tiếp
-    sfn_client.send_task_success(
-        taskToken=task_token,
-        output=json.dumps(
+        # 3. Gửi kết quả kèm task_token để đánh thức Step Functions chạy tiếp
+        sfn_client.send_task_success(
+            taskToken=task_token,
+            output=json.dumps(
+                {
+                    "decision": decision,
+                    "actor": actor,
+                    "note": note,
+                }
+            ),
+        )
+
+        # 4. Xóa task_token trong bảng Dossiers để chặn duyệt trùng 2 lần
+        dossiers_table.update_item(
+            Key={"dossier_code": dossier_code},
+            UpdateExpression="REMOVE task_token",
+        )
+
+        return build_response(
+            200,
             {
+                "dossier_code": dossier_code,
                 "decision": decision,
-                "actor": actor,
-                "note": note,
-            }
-        ),
-    )
-
-    # 4. Xóa task_token trong bảng Dossiers để tránh duyệt trùng
-    dossiers_table.update_item(
-        Key={"dossier_code": dossier_code},
-        UpdateExpression="REMOVE task_token",
-    )
-
-    return build_response(
-        200,
-        {
-            "dossier_code": dossier_code,
-            "decision": decision,
-            "message": f"Review decision ({decision}) submitted successfully",
-        },
-    )
+                "message": f"Review decision ({decision}) submitted successfully",
+            },
+        )
+    except Exception as exc:
+        print(f"[ERROR] Failed to process review decision for {dossier_code}: {exc}")
+        return build_response(500, {"error": "Failed to process review decision"})
