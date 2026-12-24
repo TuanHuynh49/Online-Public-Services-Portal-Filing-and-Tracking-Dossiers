@@ -1,0 +1,10 @@
+# Copy file này thành terraform.tfvars rồi điền thông số AWS Learner Lab của bạn.
+# KHÔNG BAO GIỜ commit terraform.tfvars có Account ID thật hoặc secret lên Git.
+
+aws_region               = "us-east-1"
+lab_role_arn             = "arn:aws:iam::YOUR_12_DIGIT_ACCOUNT_ID:role/LabRole"
+owner_tag                = "24110143-24110082"
+attachments_bucket_name  = "osp-dossiers-your-unique-suffix"
+web_portal_bucket_name   = "osp-portal-web-your-unique-suffix"
+log_retention_days       = 14
+operator_alert_topic_arn = ""
