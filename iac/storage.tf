@@ -87,3 +87,17 @@ resource "aws_s3_bucket_public_access_block" "dossiers" {
   block_public_policy     = true
   restrict_public_buckets = true
 }
+
+# S3 CORS Configuration
+
+resource "aws_s3_bucket_cors_configuration" "dossiers" {
+  bucket = local.dossiers_bucket_name
+
+  cors_rule {
+    allowed_headers = ["*"]
+    allowed_methods = ["PUT", "GET", "HEAD"]
+    allowed_origins = [local.allowed_origin]
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3000
+  }
+}
