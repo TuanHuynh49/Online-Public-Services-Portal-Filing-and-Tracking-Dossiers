@@ -9,7 +9,7 @@
    ========================================================================== */
 
 // Địa chỉ gốc của Amazon API Gateway (thay bằng Invoke URL thật khi ghép hệ thống, không có dấu / ở cuối)
-const API_BASE_URL = "https://YOUR_API_ID.execute-api.us-east-1.amazonaws.com";
+const API_BASE_URL = "https://1a31xxtt00.execute-api.us-east-1.amazonaws.com";
 const MAX_PDF_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB (5,242,880 bytes)
 const DEFAULT_FILE_PROMPT =
   `<strong>Click to select a PDF file</strong> or drag &amp; drop here (PDF only, max 5 MB)`;
