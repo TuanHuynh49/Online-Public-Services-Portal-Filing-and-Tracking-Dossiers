@@ -1,16 +1,16 @@
 output "api_base_url" {
   description = "Base Invoke URL of OnlinePublicServicesAPI (paste into web/app.js API_BASE_URL)."
-  value       = aws_apigatewayv2_api.portal.api_endpoint
+  value       = aws_apigatewayv2_api.osp_api.api_endpoint
 }
 
 output "web_portal_url" {
   description = "Public URL of the S3 Static Website hosting the Online Public Services Portal."
-  value       = "http://${aws_s3_bucket_website_configuration.web_portal.website_endpoint}"
+  value       = local.allowed_origin
 }
 
 output "attachments_bucket_name" {
   description = "Private S3 bucket name for citizen PDF attachments."
-  value       = aws_s3_bucket.attachments.bucket
+  value       = local.dossiers_bucket_name
 }
 
 output "state_machine_arn" {

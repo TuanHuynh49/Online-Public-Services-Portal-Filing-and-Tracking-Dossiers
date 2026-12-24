@@ -162,7 +162,7 @@ resource "aws_cloudwatch_dashboard" "portal" {
           period  = 300
           view    = "timeSeries"
           metrics = [
-            ["AWS/ApiGateway", "Count", "ApiId", aws_apigatewayv2_api.portal.id],
+            ["AWS/ApiGateway", "Count", "ApiId", aws_apigatewayv2_api.osp_api.id],
             [".", "4xx", ".", "."],
             [".", "5xx", ".", "."]
           ]
@@ -181,7 +181,7 @@ resource "aws_cloudwatch_dashboard" "portal" {
           period  = 300
           view    = "timeSeries"
           metrics = [
-            ["AWS/ApiGateway", "Latency", "ApiId", aws_apigatewayv2_api.portal.id, { stat = "Average" }],
+            ["AWS/ApiGateway", "Latency", "ApiId", aws_apigatewayv2_api.osp_api.id, { stat = "Average" }],
             [".", "Latency", ".", ".", { stat = "Maximum" }],
             [".", "IntegrationLatency", ".", ".", { stat = "Average" }]
           ]
@@ -298,6 +298,6 @@ resource "aws_cloudwatch_metric_alarm" "api_gateway_5xx" {
   alarm_actions       = local.alarm_actions
 
   dimensions = {
-    ApiId = aws_apigatewayv2_api.portal.id
+    ApiId = aws_apigatewayv2_api.osp_api.id
   }
 }

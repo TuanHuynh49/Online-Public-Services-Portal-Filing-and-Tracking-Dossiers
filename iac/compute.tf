@@ -1,5 +1,9 @@
 locals {
-  web_portal_origin = "http://${aws_s3_bucket_website_configuration.web_portal.website_endpoint}"
+  allowed_origin = "http://${var.web_portal_bucket_name}.s3-website-${var.aws_region}.amazonaws.com"
+}
+
+resource "aws_sns_topic" "dossier_notifications" {
+  name = "DossierNotifications"
 }
 
 # ============================================================================
@@ -50,8 +54,8 @@ resource "aws_lambda_function" "upload_url" {
 
   environment {
     variables = {
-      BUCKET_NAME    = aws_s3_bucket.attachments.bucket
-      ALLOWED_ORIGIN = local.web_portal_origin
+      BUCKET_NAME    = local.dossiers_bucket_name
+      ALLOWED_ORIGIN = local.allowed_origin
     }
   }
 
@@ -72,9 +76,9 @@ resource "aws_lambda_function" "submit" {
     variables = {
       DOSSIERS_TABLE    = aws_dynamodb_table.dossiers.name
       LOGS_TABLE        = aws_dynamodb_table.processing_logs.name
-      BUCKET_NAME       = aws_s3_bucket.attachments.bucket
+      BUCKET_NAME       = local.dossiers_bucket_name
       STATE_MACHINE_ARN = aws_sfn_state_machine.dossier_workflow.arn
-      ALLOWED_ORIGIN    = local.web_portal_origin
+      ALLOWED_ORIGIN    = local.allowed_origin
     }
   }
 
@@ -95,7 +99,7 @@ resource "aws_lambda_function" "track" {
     variables = {
       DOSSIERS_TABLE = aws_dynamodb_table.dossiers.name
       LOGS_TABLE     = aws_dynamodb_table.processing_logs.name
-      ALLOWED_ORIGIN = local.web_portal_origin
+      ALLOWED_ORIGIN = local.allowed_origin
     }
   }
 
@@ -136,7 +140,7 @@ resource "aws_lambda_function" "review_decision" {
   environment {
     variables = {
       DOSSIERS_TABLE = aws_dynamodb_table.dossiers.name
-      ALLOWED_ORIGIN = local.web_portal_origin
+      ALLOWED_ORIGIN = local.allowed_origin
     }
   }
 
