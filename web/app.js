@@ -218,13 +218,15 @@ document.getElementById("track-form").addEventListener("submit", async (e) => {
   showResult("track-result", "Querying DynamoDB...");
 
   try {
-    const { dossier: d, logs = [] } = await trackDossier(code);
+    const trackData = await trackDossier(code);
+    const d = trackData.dossier || {};
+    const logs = trackData.logs || trackData.processing_history || [];
 
     const rows = logs
       .map(
         (log) => `
         <tr>
-          <td>${log.timestamp || ""}</td>
+          <td>${log.timestamp || log.created_at || ""}</td>
           <td>${log.action || ""}</td>
           <td>${log.actor || ""}</td>
           <td>${log.old_status || ""} &rarr; <strong>${log.new_status || ""}</strong></td>
