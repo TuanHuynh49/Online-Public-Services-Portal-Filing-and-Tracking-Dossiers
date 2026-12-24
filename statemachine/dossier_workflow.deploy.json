@@ -1,0 +1,85 @@
+
+{
+  "Comment": "Online Public Services Portal - Dossier Processing Workflow",
+  "StartAt": "Intake",
+  "States": {
+    "Intake": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:992382402112:function:osp-update-status",
+        "Payload": {
+          "dossier_code.$": "$.dossier_code",
+          "email.$": "$.email",
+          "new_status": "RECEIVED",
+          "action": "INTAKE",
+          "actor": "System",
+          "note": "Dossier received and queued for review"
+        }
+      },
+      "ResultPath": "$.intakeResult",
+      "Next": "WaitForReview"
+    },
+    "WaitForReview": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:992382402112:function:osp-update-status",
+        "Payload": {
+          "dossier_code.$": "$.dossier_code",
+          "email.$": "$.email",
+          "new_status": "UNDER_REVIEW",
+          "action": "ASSIGN_REVIEW",
+          "actor": "Reviewing Department",
+          "note": "Dossier is under review by an officer",
+          "task_token.$": "$$.Task.Token"
+        }
+      },
+      "ResultPath": "$.reviewResult",
+      "Next": "CheckDecision"
+    },
+    "CheckDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reviewResult.decision",
+          "StringEquals": "APPROVED",
+          "Next": "ApproveDossier"
+        }
+      ],
+      "Default": "RejectDossier"
+    },
+    "ApproveDossier": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:992382402112:function:osp-update-status",
+        "Payload": {
+          "dossier_code.$": "$.dossier_code",
+          "email.$": "$.email",
+          "new_status": "APPROVED",
+          "action": "APPROVE",
+          "actor.$": "$.reviewResult.actor",
+          "note.$": "$.reviewResult.note"
+        }
+      },
+      "End": true
+    },
+    "RejectDossier": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:992382402112:function:osp-update-status",
+        "Payload": {
+          "dossier_code.$": "$.dossier_code",
+          "email.$": "$.email",
+          "new_status": "REJECTED",
+          "action": "REJECT",
+          "actor.$": "$.reviewResult.actor",
+          "note.$": "$.reviewResult.note"
+        }
+      },
+      "End": true
+    }
+  }
+}
