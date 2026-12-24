@@ -1,143 +1,163 @@
-
-# ============================================================
-# Lambda Functions
-# Online Public Services Portal
-# ============================================================
-
 locals {
-  lambda_role_arn = "arn:aws:iam::992382402112:role/LabRole"
-
-  allowed_origin = "http://osp-portal-web-24110143.s3-website-us-east-1.amazonaws.com"
-
-  lambda_runtime = "python3.13"
-  lambda_handler = "lambda_function.lambda_handler"
+  web_portal_origin = "http://${aws_s3_bucket_website_configuration.web_portal.website_endpoint}"
 }
 
-# ------------------------------------------------------------
-# 1. Upload URL
-# ------------------------------------------------------------
+# ============================================================================
+# 1. Tự động nén 5 file lambda_function.py thành 5 file .zip
+# ============================================================================
+data "archive_file" "upload_url" {
+  type        = "zip"
+  source_file = "${path.module}/../lambda/upload_url/lambda_function.py"
+  output_path = "${path.module}/.build/upload_url.zip"
+}
 
+data "archive_file" "submit" {
+  type        = "zip"
+  source_file = "${path.module}/../lambda/submit/lambda_function.py"
+  output_path = "${path.module}/.build/submit.zip"
+}
+
+data "archive_file" "track" {
+  type        = "zip"
+  source_file = "${path.module}/../lambda/track/lambda_function.py"
+  output_path = "${path.module}/.build/track.zip"
+}
+
+data "archive_file" "update_status" {
+  type        = "zip"
+  source_file = "${path.module}/../lambda/update_status/lambda_function.py"
+  output_path = "${path.module}/.build/update_status.zip"
+}
+
+data "archive_file" "review_decision" {
+  type        = "zip"
+  source_file = "${path.module}/../lambda/review_decision/lambda_function.py"
+  output_path = "${path.module}/.build/review_decision.zip"
+}
+
+# ============================================================================
+# 2. Khai báo 5 hàm AWS Lambda (Python 3.12, tái sử dụng var.lab_role_arn)
+# ============================================================================
 resource "aws_lambda_function" "upload_url" {
-  function_name = "upload_url"
-  role          = local.lambda_role_arn
-  runtime       = local.lambda_runtime
-  handler       = local.lambda_handler
-
-  filename         = "${path.module}/../lambda/upload_url/upload_url.zip"
-  source_code_hash = filebase64sha256("${path.module}/../lambda/upload_url/upload_url.zip")
-
-  timeout       = 3
-  memory_size   = 128
-  architectures = ["x86_64"]
+  function_name    = "osp-upload-url"
+  role             = var.lab_role_arn
+  runtime          = "python3.12"
+  handler          = "lambda_function.lambda_handler"
+  filename         = data.archive_file.upload_url.output_path
+  source_code_hash = data.archive_file.upload_url.output_base64sha256
+  timeout          = 15
+  memory_size      = 128
 
   environment {
     variables = {
-      BUCKET_NAME    = "osp-dossiers-24110082-bucket"
-      ALLOWED_ORIGIN = local.allowed_origin
+      BUCKET_NAME    = aws_s3_bucket.attachments.bucket
+      ALLOWED_ORIGIN = local.web_portal_origin
     }
   }
-}
 
-# ------------------------------------------------------------
-# 2. Submit Dossier
-# ------------------------------------------------------------
+  depends_on = [aws_cloudwatch_log_group.upload_url]
+}
 
 resource "aws_lambda_function" "submit" {
-  function_name = "submit"
-  role          = local.lambda_role_arn
-  runtime       = local.lambda_runtime
-  handler       = local.lambda_handler
-
-  filename         = "${path.module}/../lambda/submit/submit.zip"
-  source_code_hash = filebase64sha256("${path.module}/../lambda/submit/submit.zip")
-
-  timeout       = 3
-  memory_size   = 128
-  architectures = ["x86_64"]
+  function_name    = "osp-submit"
+  role             = var.lab_role_arn
+  runtime          = "python3.12"
+  handler          = "lambda_function.lambda_handler"
+  filename         = data.archive_file.submit.output_path
+  source_code_hash = data.archive_file.submit.output_base64sha256
+  timeout          = 15
+  memory_size      = 128
 
   environment {
     variables = {
-      LOGS_TABLE        = "ProcessingLogs"
-      STATE_MACHINE_ARN = "arn:aws:states:us-east-1:992382402112:stateMachine:osp-dossier-workflow"
-      DOSSIERS_TABLE    = "Dossiers"
-      BUCKET_NAME       = "osp-dossiers-24110082-bucket"
-      ALLOWED_ORIGIN    = local.allowed_origin
+      DOSSIERS_TABLE    = aws_dynamodb_table.dossiers.name
+      LOGS_TABLE        = aws_dynamodb_table.processing_logs.name
+      BUCKET_NAME       = aws_s3_bucket.attachments.bucket
+      STATE_MACHINE_ARN = aws_sfn_state_machine.dossier_workflow.arn
+      ALLOWED_ORIGIN    = local.web_portal_origin
     }
   }
-}
 
-# ------------------------------------------------------------
-# 3. Track Dossier
-# ------------------------------------------------------------
+  depends_on = [aws_cloudwatch_log_group.submit]
+}
 
 resource "aws_lambda_function" "track" {
-  function_name = "track"
-  role          = local.lambda_role_arn
-  runtime       = local.lambda_runtime
-  handler       = local.lambda_handler
-
-  filename         = "${path.module}/../lambda/track/track.zip"
-  source_code_hash = filebase64sha256("${path.module}/../lambda/track/track.zip")
-
-  timeout       = 3
-  memory_size   = 128
-  architectures = ["x86_64"]
+  function_name    = "osp-track"
+  role             = var.lab_role_arn
+  runtime          = "python3.12"
+  handler          = "lambda_function.lambda_handler"
+  filename         = data.archive_file.track.output_path
+  source_code_hash = data.archive_file.track.output_base64sha256
+  timeout          = 15
+  memory_size      = 128
 
   environment {
     variables = {
-      LOGS_TABLE     = "ProcessingLogs"
-      DOSSIERS_TABLE = "Dossiers"
-      ALLOWED_ORIGIN = local.allowed_origin
+      DOSSIERS_TABLE = aws_dynamodb_table.dossiers.name
+      LOGS_TABLE     = aws_dynamodb_table.processing_logs.name
+      ALLOWED_ORIGIN = local.web_portal_origin
     }
   }
-}
 
-# ------------------------------------------------------------
-# 4. Update Status
-# ------------------------------------------------------------
+  depends_on = [aws_cloudwatch_log_group.track]
+}
 
 resource "aws_lambda_function" "update_status" {
-  function_name = "osp-update-status"
-  role          = local.lambda_role_arn
-  runtime       = local.lambda_runtime
-  handler       = local.lambda_handler
-
-  filename         = "${path.module}/../lambda/update_status.zip"
-  source_code_hash = filebase64sha256("${path.module}/../lambda/update_status.zip")
-
-  timeout       = 10
-  memory_size   = 128
-  architectures = ["x86_64"]
+  function_name    = "osp-update-status"
+  role             = var.lab_role_arn
+  runtime          = "python3.12"
+  handler          = "lambda_function.lambda_handler"
+  filename         = data.archive_file.update_status.output_path
+  source_code_hash = data.archive_file.update_status.output_base64sha256
+  timeout          = 15
+  memory_size      = 128
 
   environment {
     variables = {
-      LOGS_TABLE     = "ProcessingLogs"
-      SNS_TOPIC_ARN  = "arn:aws:sns:us-east-1:992382402112:DossierNotifications"
-      DOSSIERS_TABLE = "Dossiers"
+      DOSSIERS_TABLE = aws_dynamodb_table.dossiers.name
+      LOGS_TABLE     = aws_dynamodb_table.processing_logs.name
+      SNS_TOPIC_ARN  = aws_sns_topic.dossier_notifications.arn
     }
   }
+
+  depends_on = [aws_cloudwatch_log_group.update_status]
 }
 
-# ------------------------------------------------------------
-# 5. Review Decision
-# ------------------------------------------------------------
-
 resource "aws_lambda_function" "review_decision" {
-  function_name = "osp-review-decision"
-  role          = local.lambda_role_arn
-  runtime       = local.lambda_runtime
-  handler       = local.lambda_handler
-
-  filename         = "${path.module}/../lambda/review_decision.zip"
-  source_code_hash = filebase64sha256("${path.module}/../lambda/review_decision.zip")
-
-  timeout       = 10
-  memory_size   = 128
-  architectures = ["x86_64"]
+  function_name    = "osp-review-decision"
+  role             = var.lab_role_arn
+  runtime          = "python3.12"
+  handler          = "lambda_function.lambda_handler"
+  filename         = data.archive_file.review_decision.output_path
+  source_code_hash = data.archive_file.review_decision.output_base64sha256
+  timeout          = 15
+  memory_size      = 128
 
   environment {
     variables = {
-      DOSSIERS_TABLE = "Dossiers"
+      DOSSIERS_TABLE = aws_dynamodb_table.dossiers.name
+      ALLOWED_ORIGIN = local.web_portal_origin
     }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.review_decision]
+}
+
+# ============================================================================
+# 3. Khai báo Step Functions State Machine (Standard, waitForTaskToken)
+# ============================================================================
+resource "aws_sfn_state_machine" "dossier_workflow" {
+  name     = "osp-dossier-workflow"
+  type     = "STANDARD"
+  role_arn = var.lab_role_arn
+
+  definition = templatefile("${path.module}/../statemachine/dossier_workflow.asl.json", {
+    UpdateStatusFunctionArn = aws_lambda_function.update_status.arn
+  })
+
+  logging_configuration {
+    log_destination        = "${aws_cloudwatch_log_group.step_functions.arn}:*"
+    include_execution_data = true
+    level                  = "ERROR"
   }
 }

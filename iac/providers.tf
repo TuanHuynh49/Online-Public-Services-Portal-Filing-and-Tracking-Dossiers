@@ -1,4 +1,3 @@
-
 terraform {
   required_version = ">= 1.5.0"
 
@@ -6,6 +5,10 @@ terraform {
     aws = {
       source  = "hashicorp/aws"
       version = "~> 5.0"
+    }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.4"
     }
   }
 }
@@ -15,9 +18,8 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project   = "Online-Public-Services-Portal"
-      Owner     = "24110082"
-      ManagedBy = "Terraform"
+      Project = "Online-Public-Services-Portal"
+      Owner   = var.owner_tag
     }
   }
 }

@@ -10,6 +10,21 @@
 
 // Địa chỉ gốc của Amazon API Gateway (thay bằng Invoke URL thật khi ghép hệ thống, không có dấu / ở cuối)
 const API_BASE_URL = "https://YOUR_API_ID.execute-api.us-east-1.amazonaws.com";
+const MAX_PDF_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB (5,242,880 bytes)
+const DEFAULT_FILE_PROMPT =
+  `<strong>Click to select a PDF file</strong> or drag &amp; drop here (PDF only, max 5 MB)`;
+
+function validatePdfFile(file) {
+  const lowerName = (file.name || "").toLowerCase();
+  const isPdfExt = lowerName.endsWith(".pdf");
+  const isPdfMime = !file.type || file.type === "application/pdf";
+  if (!isPdfExt || !isPdfMime) {
+    throw new Error("Only PDF files (.pdf) are allowed.");
+  }
+  if (file.size <= 0 || file.size > MAX_PDF_SIZE_BYTES) {
+    throw new Error("PDF attachment must not exceed 5 MB.");
+  }
+}
 
 // ==========================================================================
 // 1. TIỆN ÍCH GIAO DIỆN (Chuyển Tab, hiển thị file đã chọn, hiển thị kết quả)
@@ -35,7 +50,7 @@ document.getElementById("attachment").addEventListener("change", (e) => {
     const sizeKB = (file.size / 1024).toFixed(1);
     fileInfo.innerHTML = `Selected: <strong>${file.name}</strong> (${sizeKB} KB)`;
   } else {
-    fileInfo.innerHTML = `<strong>Click to select a file</strong> or drag &amp; drop here (PDF, PNG, JPG)`;
+    fileInfo.innerHTML = DEFAULT_FILE_PROMPT;
   }
 });
 
@@ -56,18 +71,20 @@ async function requestPresignedUrl(file) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       file_name: file.name,
-      content_type: file.type || "application/octet-stream",
+      content_type: "application/pdf",
+      file_size: file.size,
     }),
   });
-  if (!res.ok) throw new Error("Failed to get S3 Presigned URL");
-  return res.json(); // Trả về { upload_url, s3_key }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || "Failed to get S3 Presigned URL");
+  return data; // Trả về { upload_url, s3_key, expires_in }
 }
 
 // Bước 4: Tải file đính kèm trực tiếp lên S3 private bằng Presigned URL (không đi qua Lambda)
 async function uploadFileToS3(uploadUrl, file) {
   const res = await fetch(uploadUrl, {
     method: "PUT",
-    headers: { "Content-Type": file.type || "application/octet-stream" },
+    headers: { "Content-Type": "application/pdf" },
     body: file,
   });
   if (!res.ok) throw new Error("Failed to upload attachment to S3");
@@ -120,9 +137,10 @@ document.getElementById("submit-form").addEventListener("submit", async (e) => {
     const fileInput = document.getElementById("attachment");
     const attachments = [];
 
-    // Nếu có file đính kèm -> thực hiện Bước 3 (Get URL) và Bước 4 (PUT S3)
+    // Nếu có file đính kèm -> kiểm tra PDF <= 5 MB, sau đó chạy Bước 3 (Get URL) và Bước 4 (PUT S3)
     if (fileInput.files.length > 0) {
       const file = fileInput.files[0];
+      validatePdfFile(file);
       showResult("submit-result", "Step 3/5: Requesting secure S3 Presigned URL...");
       const { upload_url, s3_key } = await requestPresignedUrl(file);
 
@@ -162,8 +180,7 @@ document.getElementById("submit-form").addEventListener("submit", async (e) => {
     );
 
     e.target.reset();
-    document.getElementById("file-info").innerHTML =
-      `<strong>Click to select a file</strong> or drag &amp; drop here (PDF, PNG, JPG)`;
+    document.getElementById("file-info").innerHTML = DEFAULT_FILE_PROMPT;
   } catch (err) {
     showResult("submit-result", `<strong>Error:</strong> ${err.message}`, "error");
   } finally {
@@ -179,8 +196,8 @@ function renderWorkflowStepper(status) {
     status === "UNDER_REVIEW"
       ? "current"
       : ["APPROVED", "REJECTED"].includes(status)
-      ? "done"
-      : "";
+        ? "done"
+        : "";
   const s4 = status === "APPROVED" ? "done" : status === "REJECTED" ? "rejected" : "";
   const s4Label = status === "REJECTED" ? "4. Rejected" : "4. Approved";
 
@@ -284,19 +301,6 @@ document.getElementById("review-form").addEventListener("submit", async (e) => {
     btn.disabled = false;
   }
 });
-
-// Nút chuyển nhanh sau khi nộp/duyệt (rất tiện khi quay video demo & vấn đáp)
-window.quickTrack = (code) => {
-  document.getElementById("track_code").value = code;
-  switchTab("track-tab");
-  document.getElementById("track-form").dispatchEvent(new Event("submit"));
-};
-
-window.quickReview = (code) => {
-  document.getElementById("review_code").value = code;
-  switchTab("review-tab");
-};
-
 
 // Nút chuyển nhanh sau khi nộp/duyệt (rất tiện khi quay video demo & vấn đáp)
 window.quickTrack = (code) => {
