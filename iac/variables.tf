@@ -9,6 +9,18 @@ variable "aws_region" {
   }
 }
 
+variable "project_name" {
+  description = "Project name"
+  type        = string
+  default     = "Online-Public-Services-Portal"
+}
+
+variable "owner_id" {
+  description = "Project owner student ID"
+  type        = string
+  default     = "24110082"
+}
+
 variable "lab_role_arn" {
   description = "Pre-existing AWS Learner Lab IAM Role ARN (reused by all Lambdas and Step Functions; no IAM roles are created)."
   type        = string
@@ -56,4 +68,3 @@ variable "operator_alert_topic_arn" {
   type        = string
   default     = ""
 }
-
