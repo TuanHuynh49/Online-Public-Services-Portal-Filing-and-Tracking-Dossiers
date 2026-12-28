@@ -30,10 +30,17 @@ Run the automated Learner Lab governance tests from repository root:
 python -m unittest tests/test_iac_terraform.py -v
 ```
 
-## 3. Deploy to AWS Learner Lab (`us-east-1`)
+## 3. Deploy to a Single AWS Learner Lab Account (`us-east-1`)
 
-1. Copy `terraform.tfvars.example` to `terraform.tfvars` and set `lab_role_arn` plus globally unique bucket names.
-2. Plan and apply:
+1. Pre-create both S3 buckets once via AWS CLI (required because AWS Learner Lab SCP denies `s3:GetBucketObjectLockConfiguration` on Terraform's `aws_s3_bucket` resource; Terraform manages all bucket sub-resources such as encryption, versioning, public access block, CORS, website hosting, and bucket policy):
+
+```bash
+aws s3 mb s3://<attachments_bucket_name> --region us-east-1
+aws s3 mb s3://<web_portal_bucket_name> --region us-east-1
+```
+
+2. Copy `terraform.tfvars.example` to `terraform.tfvars` and set `lab_role_arn` (your single consolidated Learner Lab account) plus the two bucket names above.
+3. Plan and apply:
 
 ```bash
 cd iac
@@ -42,7 +49,7 @@ terraform plan -out=tfplan
 terraform apply tfplan
 ```
 
-3. Copy the `api_base_url` output into `web/app.js` (`API_BASE_URL`) and upload `web/` to the Static Website bucket:
+4. Copy the `api_base_url` output into `web/app.js` (`API_BASE_URL`), upload `web/` to the Static Website bucket, and confirm your email subscription on SNS topic `DossierNotifications`:
 
 ```bash
 aws s3 sync ../web s3://<web_portal_bucket_name> --delete --region us-east-1
@@ -56,11 +63,14 @@ aws s3 sync ../web s3://<web_portal_bucket_name> --delete --region us-east-1
 
 ## 5. Safe Teardown (Cleanup After Demo / Session)
 
-Empty both S3 buckets first so `terraform destroy` succeeds cleanly:
+Empty both S3 buckets first, run `terraform destroy`, and optionally remove the two pre-created S3 buckets:
 
 ```bash
 aws s3 rm s3://<attachments_bucket_name> --recursive --region us-east-1
 aws s3 rm s3://<web_portal_bucket_name> --recursive --region us-east-1
 cd iac
 terraform destroy
+# Optional: remove the two pre-created empty buckets
+aws s3 rb s3://<attachments_bucket_name> --region us-east-1
+aws s3 rb s3://<web_portal_bucket_name> --region us-east-1
 ```
