@@ -8,9 +8,9 @@ Tài liệu này tổng hợp toàn bộ tài nguyên AWS đang được khai b�
 
 | File | Vai trò chính |
 |---|---|
-| `providers.tf` | Cấu hình Terraform `>= 1.5.0`, AWS Provider `~> 5.0`, region theo `var.aws_region` và `default_tags` (`Project`, `Owner`, `ManagedBy`). |
+| `providers.tf` | Cấu hình Terraform `>= 1.5.0`, AWS Provider `~> 5.0`, region theo `var.aws_region` và `default_tags` (`Project`, `Owner`). |
 | `variables.tf` | Khai báo các biến đầu vào và điều kiện kiểm tra (`validation`) phù hợp với AWS Learner Lab. |
-| `storage.tf` | Khai báo 2 bảng DynamoDB và cấu hình bổ sung cho S3 bucket lưu file đính kèm. |
+| `storage.tf` | Khai báo 2 bảng DynamoDB, cấu hình S3 bucket lưu file đính kèm và cấu hình S3 Static Website Hosting cho frontend. |
 | `compute.tf` | Đóng gói và triển khai 5 hàm Lambda (Python 3.12), SNS Topic và Step Functions State Machine. |
 | `api_gateway.tf` | Khai báo HTTP API Gateway v2, stage `$default`, 4 routes, integrations và quyền invoke Lambda. |
 | `monitoring.tf` | Khai báo 6 CloudWatch Log Groups, 1 CloudWatch Dashboard và 3 CloudWatch Alarms. |
@@ -24,14 +24,13 @@ Tài liệu này tổng hợp toàn bộ tài nguyên AWS đang được khai b�
 | Tên biến | Mặc định | Ràng buộc / Ghi chú |
 |---|---|---|
 | `aws_region` | `"us-east-1"` | Bắt buộc phải là `"us-east-1"` (theo quy định Learner Lab). |
-| `project_name` | `"Online-Public-Services-Portal"` | Tên dự án. |
-| `owner_id` | `"24110082"` | Mã sinh viên chủ sở hữu. |
 | `lab_role_arn` | *(bắt buộc nhập)* | ARN của `LabRole` có sẵn (`arn:aws:iam::<12-digit>:role/LabRole`), dùng chung cho Lambda & Step Functions (không tự tạo IAM Role). |
 | `owner_tag` | `"24110143-24110082"` | Không được để trống. |
 | `attachments_bucket_name` | *(bắt buộc nhập)* | Tên S3 bucket private chứa file PDF đính kèm. |
 | `web_portal_bucket_name` | *(bắt buộc nhập)* | Tên S3 bucket hosting static website frontend. |
 | `log_retention_days` | `14` | Chỉ nhận `7` hoặc `14` ngày. |
 | `operator_alert_topic_arn` | `""` | Tùy chọn SNS Topic ARN để nhận cảnh báo từ CloudWatch Alarms. |
+| `officer_api_key` | `""` | `sensitive = true`; khóa xác thực header `X-Officer-Key` cho endpoint duyệt hồ sơ `/review` (không lưu secret trong Git). |
 
 ---
 
@@ -46,12 +45,18 @@ Tài liệu này tổng hợp toàn bộ tài nguyên AWS đang được khai b�
    - **Sort Key:** `event_id` (`S`)
    - Lưu lịch sử các bước xử lý của từng hồ sơ.
 
-### 3.2. Amazon S3 (`osp-dossiers-24110082-bucket`)
-> Bucket gốc được quản lý bên ngoài Terraform để tránh lỗi SCP `GetBucketObjectLockConfiguration` trên AWS Learner Lab; Terraform quản lý các cấu hình bảo mật và truy cập đi kèm:
+### 3.2. Amazon S3 — Bucket đính kèm private (`var.attachments_bucket_name`)
+> Bucket gốc được tạo sẵn bên ngoài Terraform (`aws s3 mb`) để tránh lỗi SCP `GetBucketObjectLockConfiguration` trên AWS Learner Lab; Terraform quản lý toàn bộ cấu hình bảo mật và truy cập đi kèm:
 - **Versioning** (`aws_s3_bucket_versioning.dossiers`): `Enabled`.
 - **Encryption** (`aws_s3_bucket_server_side_encryption_configuration.dossiers`): `AES256` kèm `bucket_key_enabled = true`.
 - **Public Access Block** (`aws_s3_bucket_public_access_block.dossiers`): Chặn toàn bộ truy cập công khai (`true` cả 4 thuộc tính).
 - **CORS** (`aws_s3_bucket_cors_configuration.dossiers`): Cho phép `PUT`, `GET`, `HEAD` từ `local.allowed_origin`, `allowed_headers = ["*"]`, `expose_headers = ["ETag"]`, `max_age_seconds = 3000`.
+
+### 3.3. Amazon S3 — Bucket Static Website Hosting (`var.web_portal_bucket_name`)
+> Gộp chung vào cùng 1 tài khoản AWS (bucket gốc cũng tạo sẵn bằng `aws s3 mb` trước khi `terraform apply`):
+- **Website Configuration** (`aws_s3_bucket_website_configuration.web_portal`): `index_document = "index.html"`, `error_document = "index.html"`.
+- **Public Access Block** (`aws_s3_bucket_public_access_block.web_portal`): Tắt chặn public policy (`false`) để cho phép trình duyệt truy cập trang web tĩnh.
+- **Bucket Policy** (`aws_s3_bucket_policy.web_portal`): Cấp quyền đọc công khai `s3:GetObject` cho `arn:aws:s3:::${var.web_portal_bucket_name}/*` (`depends_on` Public Access Block).
 
 ---
 
@@ -69,7 +74,7 @@ Terraform tự động nén từng file `lambda/<tên>/lambda_function.py` vào 
 | `submit` | `osp-submit` | `DOSSIERS_TABLE`, `LOGS_TABLE`, `BUCKET_NAME`, `STATE_MACHINE_ARN`, `ALLOWED_ORIGIN` | Lưu hồ sơ mới vào DynamoDB và kích hoạt Step Functions. |
 | `track` | `osp-track` | `DOSSIERS_TABLE`, `LOGS_TABLE`, `ALLOWED_ORIGIN` | Tra cứu thông tin hồ sơ và lịch sử xử lý. |
 | `update_status` | `osp-update-status` | `DOSSIERS_TABLE`, `LOGS_TABLE`, `SNS_TOPIC_ARN` | Cập nhật trạng thái, ghi log và publish SNS (chạy trong Step Functions). |
-| `review_decision` | `osp-review-decision` | `DOSSIERS_TABLE`, `ALLOWED_ORIGIN` | Nhận quyết định duyệt/từ chối và gọi `SendTaskSuccess` đánh thức Step Functions. |
+| `review_decision` | `osp-review-decision` | `DOSSIERS_TABLE`, `ALLOWED_ORIGIN`, `OFFICER_API_KEY` | Xác thực header `X-Officer-Key` (`401` nếu thiếu/sai), nhận quyết định duyệt/từ chối và gọi `SendTaskSuccess` đánh thức Step Functions. |
 
 ### 4.3. AWS Step Functions
 - **`osp-dossier-workflow`** (`aws_sfn_state_machine.dossier_workflow`, `type = "STANDARD"`):
@@ -81,7 +86,7 @@ Terraform tự động nén từng file `lambda/<tên>/lambda_function.py` vào 
 ## 5. API Gateway (`api_gateway.tf`)
 
 - **HTTP API v2:** `OnlinePublicServicesAPI` (`aws_apigatewayv2_api.osp_api`)
-  - **CORS:** Cho phép `local.allowed_origin`, methods `GET`, `POST`, `OPTIONS`, header `Content-Type`, `max_age = 3000`.
+  - **CORS:** Cho phép `local.allowed_origin`, methods `GET`, `POST`, `OPTIONS`, headers `Content-Type` và `X-Officer-Key`, `max_age = 3000`.
 - **Stage:** `$default` (`auto_deploy = true`).
 - **4 Routes (`AWS_PROXY`, `payload_format_version = "2.0"`, `timeout_milliseconds = 30000`):**
 

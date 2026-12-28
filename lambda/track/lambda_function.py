@@ -157,13 +157,18 @@ def lambda_handler(event, context):
                 "message": "Không tìm thấy hồ sơ"
             })
 
+        # Strip internal Step Functions task_token before returning to public callers
+        safe_dossier = {
+            k: v for k, v in dossier.items() if k != "task_token"
+        }
+
         # Retrieve all processing history
         logs = get_processing_history(dossier_code)
 
         # Return successful response
         return response(200, {
             "message": "Tra cứu hồ sơ thành công",
-            "dossier": dossier,
+            "dossier": safe_dossier,
             "processing_history": logs
         })
 

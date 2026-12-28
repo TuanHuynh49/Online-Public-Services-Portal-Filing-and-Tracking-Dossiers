@@ -45,6 +45,7 @@ cdk.out/
 .terraform.lock.hcl
 tfplan
 *.tfplan
+plan.txt
 iac/.build/
 
 # Logs
