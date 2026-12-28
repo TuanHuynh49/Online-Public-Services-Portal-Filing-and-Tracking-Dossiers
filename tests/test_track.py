@@ -508,6 +508,42 @@ class TestTrackLambda(unittest.TestCase):
 
         self.assertIn("dossier", body)
 
+    # ==========================================
+    # TC-15: STRIP TASK_TOKEN WHEN UNDER_REVIEW
+    # ==========================================
+
+    def test_strip_task_token_from_under_review_dossier(self):
+
+        dossier_with_token = dict(
+            self.valid_dossier,
+            status="UNDER_REVIEW",
+            task_token="AAAAKgAAAAI-secret-step-functions-token"
+        )
+
+        self.mock_dossiers_table.get_item.return_value = {
+            "Item": dossier_with_token
+        }
+
+        self.mock_logs_table.query.return_value = {
+            "Items": [
+                {
+                    "action": "ASSIGN_REVIEW",
+                    "timestamp": "2026-12-22T10:00:02+00:00"
+                }
+            ]
+        }
+
+        result = self.track.lambda_handler(
+            self.create_event(self.valid_code),
+            None
+        )
+
+        body = self.get_body(result)
+
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(body["dossier"]["status"], "UNDER_REVIEW")
+        self.assertNotIn("task_token", body["dossier"])
+
 
 if __name__ == "__main__":
 
