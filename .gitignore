@@ -43,6 +43,9 @@ cdk.out/
 *.tfstate.*
 *.tfvars
 .terraform.lock.hcl
+tfplan
+*.tfplan
+iac/.build/
 
 # Logs
 logs/

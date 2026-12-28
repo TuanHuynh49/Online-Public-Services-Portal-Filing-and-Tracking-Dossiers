@@ -57,7 +57,7 @@ resource "aws_apigatewayv2_api" "osp_api" {
   cors_configuration {
     allow_origins = [local.allowed_origin]
     allow_methods = ["GET", "POST", "OPTIONS"]
-    allow_headers = ["Content-Type"]
+    allow_headers = ["Content-Type", "X-Officer-Key"]
     max_age       = 3000
   }
 }

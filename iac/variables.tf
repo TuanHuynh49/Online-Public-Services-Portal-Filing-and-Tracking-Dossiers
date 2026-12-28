@@ -9,18 +9,6 @@ variable "aws_region" {
   }
 }
 
-variable "project_name" {
-  description = "Project name"
-  type        = string
-  default     = "Online-Public-Services-Portal"
-}
-
-variable "owner_id" {
-  description = "Project owner student ID"
-  type        = string
-  default     = "24110082"
-}
-
 variable "lab_role_arn" {
   description = "Pre-existing AWS Learner Lab IAM Role ARN (reused by all Lambdas and Step Functions; no IAM roles are created)."
   type        = string
@@ -67,4 +55,11 @@ variable "operator_alert_topic_arn" {
   description = "Optional SNS Topic ARN for CloudWatch Alarm notifications (leave empty to omit alarm actions)."
   type        = string
   default     = ""
+}
+
+variable "officer_api_key" {
+  description = "Shared secret verified against the X-Officer-Key header on POST /dossiers/{dossier_code}/review."
+  type        = string
+  default     = ""
+  sensitive   = true
 }

@@ -50,7 +50,7 @@ resource "aws_dynamodb_table" "processing_logs" {
 # ============================================================
 
 locals {
-  dossiers_bucket_name = "osp-dossiers-24110082-bucket"
+  dossiers_bucket_name = var.attachments_bucket_name
 }
 
 # S3 Versioning
@@ -100,4 +100,50 @@ resource "aws_s3_bucket_cors_configuration" "dossiers" {
     expose_headers  = ["ETag"]
     max_age_seconds = 3000
   }
+}
+
+# ============================================================
+# Existing S3 Static Website Bucket Configuration (Single Account)
+# Pre-create the bucket via `aws s3 mb` before `terraform apply`
+# because AWS Learner Lab SCP denies GetBucketObjectLockConfiguration.
+# ============================================================
+
+resource "aws_s3_bucket_website_configuration" "web_portal" {
+  bucket = var.web_portal_bucket_name
+
+  index_document {
+    suffix = "index.html"
+  }
+
+  error_document {
+    key = "index.html"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "web_portal" {
+  bucket = var.web_portal_bucket_name
+
+  block_public_acls       = false
+  ignore_public_acls      = false
+  block_public_policy     = false
+  restrict_public_buckets = false
+}
+
+resource "aws_s3_bucket_policy" "web_portal" {
+  bucket = var.web_portal_bucket_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "PublicReadGetObject"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "arn:aws:s3:::${var.web_portal_bucket_name}/*"
+      }
+    ]
+  })
+
+  depends_on = [aws_s3_bucket_public_access_block.web_portal]
 }
