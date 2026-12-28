@@ -139,8 +139,9 @@ resource "aws_lambda_function" "review_decision" {
 
   environment {
     variables = {
-      DOSSIERS_TABLE = aws_dynamodb_table.dossiers.name
-      ALLOWED_ORIGIN = local.allowed_origin
+      DOSSIERS_TABLE  = aws_dynamodb_table.dossiers.name
+      ALLOWED_ORIGIN  = local.allowed_origin
+      OFFICER_API_KEY = var.officer_api_key
     }
   }
 

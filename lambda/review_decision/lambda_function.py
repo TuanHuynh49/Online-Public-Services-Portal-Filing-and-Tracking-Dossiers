@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import boto3
@@ -21,15 +22,25 @@ def build_response(status_code, body):
         "headers": {
             "Content-Type": "application/json",
             "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Allow-Headers": "Content-Type,X-Officer-Key",
             "Access-Control-Allow-Methods": "POST,OPTIONS",
         },
         "body": json.dumps(body),
     }
 
 
+def extract_officer_key(event):
+    # Đọc header X-Officer-Key không phân biệt chữ hoa/thường (HTTP API Gateway thường chuyển về chữ thường)
+    headers = event.get("headers") or {}
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            if str(key).lower() == "x-officer-key":
+                return str(value or "").strip()
+    return ""
+
+
 def lambda_handler(event, context):
-    # Hỗ trợ preflight CORS OPTIONS từ trình duyệt
+    # Hỗ trợ preflight CORS OPTIONS từ trình duyệt (luôn cho phép trước khi kiểm tra X-Officer-Key)
     http_method = (
         (event.get("requestContext") or {}).get("http", {}).get("method")
         or event.get("httpMethod")
@@ -37,6 +48,13 @@ def lambda_handler(event, context):
     ).upper()
     if http_method == "OPTIONS":
         return build_response(200, {"message": "OK"})
+
+    # Kiểm tra khóa xác thực cán bộ (X-Officer-Key) khi biến môi trường OFFICER_API_KEY được cấu hình
+    expected_key = os.environ.get("OFFICER_API_KEY", "").strip()
+    if expected_key:
+        provided_key = extract_officer_key(event)
+        if not provided_key or not hmac.compare_digest(provided_key, expected_key):
+            return build_response(401, {"error": "Unauthorized: invalid or missing officer key"})
 
     # 1. Lấy dossier_code từ API Gateway (pathParameters) hoặc trực tiếp từ event khi test
     path_params = event.get("pathParameters") or {}

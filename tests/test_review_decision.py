@@ -11,9 +11,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = REPO_ROOT / "lambda" / "review_decision" / "lambda_function.py"
 
 
-def load_review_decision_module(allowed_origin="http://osp-portal-web.s3-website-us-east-1.amazonaws.com"):
+def load_review_decision_module(
+    allowed_origin="http://osp-portal-web.s3-website-us-east-1.amazonaws.com",
+    officer_api_key="test-officer-secret",
+):
     os.environ["DOSSIERS_TABLE"] = "Dossiers"
     os.environ["ALLOWED_ORIGIN"] = allowed_origin
+    os.environ["OFFICER_API_KEY"] = officer_api_key
 
     fake_boto3 = types.ModuleType("boto3")
     mock_dossiers_table = MagicMock()
@@ -38,6 +42,9 @@ def load_review_decision_module(allowed_origin="http://osp-portal-web.s3-website
     return module, mock_dossiers_table, mock_sfn
 
 
+AUTH_HEADERS = {"X-Officer-Key": "test-officer-secret"}
+
+
 class TestReviewDecisionLambda(unittest.TestCase):
     def test_approve_dossier_success(self):
         mod, dossiers_tbl, sfn_client = load_review_decision_module()
@@ -47,6 +54,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
 
         resp = mod.lambda_handler(
             {
+                "headers": AUTH_HEADERS,
                 "pathParameters": {"dossier_code": "HS-001"},
                 "body": json.dumps(
                     {"decision": "APPROVED", "actor": "Officer Tran", "note": "All documents valid"}
@@ -60,6 +68,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
             resp["headers"]["Access-Control-Allow-Origin"],
             "http://osp-portal-web.s3-website-us-east-1.amazonaws.com",
         )
+        self.assertIn("X-Officer-Key", resp["headers"]["Access-Control-Allow-Headers"])
         body = json.loads(resp["body"])
         self.assertEqual(body["decision"], "APPROVED")
         sfn_client.send_task_success.assert_called_once()
@@ -76,6 +85,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
 
         resp = mod.lambda_handler(
             {
+                "headers": {"x-officer-key": "test-officer-secret"},
                 "pathParameters": {"dossier_code": "HS-002"},
                 "body": json.dumps(
                     {"decision": "REJECTED", "actor": "Officer Le", "note": "Missing signed form"}
@@ -89,12 +99,47 @@ class TestReviewDecisionLambda(unittest.TestCase):
         self.assertEqual(sent_output["decision"], "REJECTED")
         self.assertEqual(sent_output["note"], "Missing signed form")
 
+    def test_missing_or_invalid_officer_key_returns_401(self):
+        mod, dossiers_tbl, sfn_client = load_review_decision_module()
+
+        missing_resp = mod.lambda_handler(
+            {
+                "pathParameters": {"dossier_code": "HS-001"},
+                "body": json.dumps({"decision": "APPROVED", "actor": "Officer Tran"}),
+            },
+            None,
+        )
+        self.assertEqual(missing_resp["statusCode"], 401)
+        self.assertIn("Unauthorized", json.loads(missing_resp["body"])["error"])
+
+        wrong_resp = mod.lambda_handler(
+            {
+                "headers": {"X-Officer-Key": "wrong-key"},
+                "pathParameters": {"dossier_code": "HS-001"},
+                "body": json.dumps({"decision": "APPROVED", "actor": "Officer Tran"}),
+            },
+            None,
+        )
+        self.assertEqual(wrong_resp["statusCode"], 401)
+        dossiers_tbl.get_item.assert_not_called()
+        sfn_client.send_task_success.assert_not_called()
+
+    def test_options_preflight_allows_officer_key_header(self):
+        mod, _, _ = load_review_decision_module()
+        resp = mod.lambda_handler(
+            {"requestContext": {"http": {"method": "OPTIONS"}}},
+            None,
+        )
+        self.assertEqual(resp["statusCode"], 200)
+        self.assertEqual(resp["headers"]["Access-Control-Allow-Headers"], "Content-Type,X-Officer-Key")
+
     def test_duplicate_review_blocked_when_task_token_missing(self):
         mod, dossiers_tbl, sfn_client = load_review_decision_module()
         dossiers_tbl.get_item.return_value = {"Item": {"dossier_code": "HS-001", "status": "APPROVED"}}
 
         resp = mod.lambda_handler(
             {
+                "headers": AUTH_HEADERS,
                 "pathParameters": {"dossier_code": "HS-001"},
                 "body": json.dumps({"decision": "APPROVED", "actor": "Officer Tran"}),
             },
@@ -111,6 +156,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
 
         resp = mod.lambda_handler(
             {
+                "headers": AUTH_HEADERS,
                 "pathParameters": {"dossier_code": "HS-UNKNOWN"},
                 "body": json.dumps({"decision": "APPROVED", "actor": "Officer Tran"}),
             },
@@ -124,7 +170,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
         mod, _, _ = load_review_decision_module()
 
         bad_json = mod.lambda_handler(
-            {"pathParameters": {"dossier_code": "HS-001"}, "body": "{not-valid-json"},
+            {"headers": AUTH_HEADERS, "pathParameters": {"dossier_code": "HS-001"}, "body": "{not-valid-json"},
             None,
         )
         self.assertEqual(bad_json["statusCode"], 400)
@@ -132,6 +178,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
 
         bad_decision = mod.lambda_handler(
             {
+                "headers": AUTH_HEADERS,
                 "pathParameters": {"dossier_code": "HS-001"},
                 "body": json.dumps({"decision": "PENDING", "actor": "Officer Tran"}),
             },
@@ -141,6 +188,7 @@ class TestReviewDecisionLambda(unittest.TestCase):
 
         long_note = mod.lambda_handler(
             {
+                "headers": AUTH_HEADERS,
                 "pathParameters": {"dossier_code": "HS-001"},
                 "body": json.dumps({"decision": "APPROVED", "actor": "Officer Tran", "note": "x" * 1001}),
             },

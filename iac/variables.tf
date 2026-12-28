@@ -56,3 +56,10 @@ variable "operator_alert_topic_arn" {
   type        = string
   default     = ""
 }
+
+variable "officer_api_key" {
+  description = "Shared secret verified against the X-Officer-Key header on POST /dossiers/{dossier_code}/review."
+  type        = string
+  default     = ""
+  sensitive   = true
+}

@@ -42,17 +42,20 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 
-// Hiển thị tên và dung lượng file khi người dân chọn file đính kèm
-document.getElementById("attachment").addEventListener("change", (e) => {
-  const fileInfo = document.getElementById("file-info");
-  if (e.target.files.length > 0) {
-    const file = e.target.files[0];
-    const sizeKB = (file.size / 1024).toFixed(1);
-    fileInfo.innerHTML = `Selected: <strong>${file.name}</strong> (${sizeKB} KB)`;
-  } else {
-    fileInfo.innerHTML = DEFAULT_FILE_PROMPT;
-  }
-});
+// Hiển thị tên và dung lượng file khi người dân chọn file đính kèm (chỉ có ở index.html)
+const attachmentInput = document.getElementById("attachment");
+if (attachmentInput) {
+  attachmentInput.addEventListener("change", (e) => {
+    const fileInfo = document.getElementById("file-info");
+    if (e.target.files.length > 0) {
+      const file = e.target.files[0];
+      const sizeKB = (file.size / 1024).toFixed(1);
+      fileInfo.innerHTML = `Selected: <strong>${file.name}</strong> (${sizeKB} KB)`;
+    } else {
+      fileInfo.innerHTML = DEFAULT_FILE_PROMPT;
+    }
+  });
+}
 
 function showResult(elementId, html, type = "") {
   const box = document.getElementById(elementId);
@@ -110,15 +113,18 @@ async function trackDossier(dossierCode) {
   return data; // Trả về { dossier, logs }
 }
 
-// Bước 11–13: Cán bộ gửi quyết định -> Lambda đọc task_token & gọi SendTaskSuccess
-async function submitReviewDecision(dossierCode, payload) {
+// Bước 11–13: Cán bộ gửi quyết định kèm X-Officer-Key -> Lambda đọc task_token & gọi SendTaskSuccess
+async function submitReviewDecision(dossierCode, payload, officerKey) {
   const res = await fetch(`${API_BASE_URL}/dossiers/${encodeURIComponent(dossierCode)}/review`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Officer-Key": officerKey,
+    },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Failed to submit review decision");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${res.status})`);
   return data;
 }
 
@@ -126,67 +132,67 @@ async function submitReviewDecision(dossierCode, payload) {
 // 3. XỬ LÝ SỰ KIỆN CHO 3 FORM
 // ==========================================================================
 
-// --- TAB 1: SUBMIT DOSSIER ---
-document.getElementById("submit-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const btn = document.getElementById("submit-btn");
-  btn.disabled = true;
-  showResult("submit-result", "Processing dossier submission...");
+// --- TAB 1: SUBMIT DOSSIER (index.html) ---
+const submitForm = document.getElementById("submit-form");
+if (submitForm) {
+  submitForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("submit-btn");
+    btn.disabled = true;
+    showResult("submit-result", "Processing dossier submission...");
 
-  try {
-    const fileInput = document.getElementById("attachment");
-    const attachments = [];
+    try {
+      const fileInput = document.getElementById("attachment");
+      const attachments = [];
 
-    // Nếu có file đính kèm -> kiểm tra PDF <= 5 MB, sau đó chạy Bước 3 (Get URL) và Bước 4 (PUT S3)
-    if (fileInput.files.length > 0) {
-      const file = fileInput.files[0];
-      validatePdfFile(file);
-      showResult("submit-result", "Step 3/5: Requesting secure S3 Presigned URL...");
-      const { upload_url, s3_key } = await requestPresignedUrl(file);
+      // Nếu có file đính kèm -> kiểm tra PDF <= 5 MB, sau đó chạy Bước 3 (Get URL) và Bước 4 (PUT S3)
+      if (fileInput.files.length > 0) {
+        const file = fileInput.files[0];
+        validatePdfFile(file);
+        showResult("submit-result", "Step 3/5: Requesting secure S3 Presigned URL...");
+        const { upload_url, s3_key } = await requestPresignedUrl(file);
 
-      showResult("submit-result", "Step 4/5: Uploading attachment directly to private S3...");
-      await uploadFileToS3(upload_url, file);
+        showResult("submit-result", "Step 4/5: Uploading attachment directly to private S3...");
+        await uploadFileToS3(upload_url, file);
 
-      attachments.push({ file_name: file.name, s3_key });
+        attachments.push({ file_name: file.name, s3_key });
+      }
+
+      // Thực hiện Bước 5: Lưu hồ sơ & kích hoạt Step Functions
+      showResult("submit-result", "Step 5/5: Saving dossier to DynamoDB & starting Step Functions...");
+      const payload = {
+        full_name: document.getElementById("full_name").value.trim(),
+        phone: document.getElementById("phone").value.trim(),
+        email: document.getElementById("email").value.trim(),
+        procedure_type: document.getElementById("procedure_type").value,
+        department: document.getElementById("department").value,
+        attachments,
+      };
+
+      const data = await submitDossier(payload);
+
+      showResult(
+        "submit-result",
+        `<strong>Dossier Submitted Successfully!</strong><br/>
+         Dossier Code: <strong>${data.dossier_code}</strong> &nbsp;
+         <span class="badge badge-${data.status}">${data.status}</span>
+         <div class="quick-actions">
+           <button type="button" class="btn btn-secondary" onclick="quickTrack('${data.dossier_code}')">
+             Track This Dossier
+           </button>
+         </div>`,
+        "success"
+      );
+
+      e.target.reset();
+      document.getElementById("file-info").innerHTML = DEFAULT_FILE_PROMPT;
+    } catch (err) {
+      showResult("submit-result", `<strong>Error:</strong> ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
     }
-
-    // Thực hiện Bước 5: Lưu hồ sơ & kích hoạt Step Functions
-    showResult("submit-result", "Step 5/5: Saving dossier to DynamoDB & starting Step Functions...");
-    const payload = {
-      full_name: document.getElementById("full_name").value.trim(),
-      phone: document.getElementById("phone").value.trim(),
-      email: document.getElementById("email").value.trim(),
-      procedure_type: document.getElementById("procedure_type").value,
-      department: document.getElementById("department").value,
-      attachments,
-    };
-
-    const data = await submitDossier(payload);
-
-    showResult(
-      "submit-result",
-      `<strong>Dossier Submitted Successfully!</strong><br/>
-       Dossier Code: <strong>${data.dossier_code}</strong> &nbsp;
-       <span class="badge badge-${data.status}">${data.status}</span>
-       <div class="quick-actions">
-         <button type="button" class="btn btn-secondary" onclick="quickTrack('${data.dossier_code}')">
-           Track This Dossier
-         </button>
-         <button type="button" class="btn btn-secondary" onclick="quickReview('${data.dossier_code}')">
-           Open in Officer Review
-         </button>
-       </div>`,
-      "success"
-    );
-
-    e.target.reset();
-    document.getElementById("file-info").innerHTML = DEFAULT_FILE_PROMPT;
-  } catch (err) {
-    showResult("submit-result", `<strong>Error:</strong> ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
-});
+  });
+}
 
 // --- TAB 2: TRACK DOSSIER ---
 function renderWorkflowStepper(status) {
@@ -210,108 +216,118 @@ function renderWorkflowStepper(status) {
     </div>`;
 }
 
-document.getElementById("track-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const code = document.getElementById("track_code").value.trim();
-  const btn = document.getElementById("track-btn");
-  btn.disabled = true;
-  showResult("track-result", "Querying DynamoDB...");
+const trackForm = document.getElementById("track-form");
+if (trackForm) {
+  trackForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = document.getElementById("track_code").value.trim();
+    const btn = document.getElementById("track-btn");
+    btn.disabled = true;
+    showResult("track-result", "Querying DynamoDB...");
 
-  try {
-    const trackData = await trackDossier(code);
-    const d = trackData.dossier || {};
-    const logs = trackData.logs || trackData.processing_history || [];
+    try {
+      const trackData = await trackDossier(code);
+      const d = trackData.dossier || {};
+      const logs = trackData.logs || trackData.processing_history || [];
 
-    const rows = logs
-      .map(
-        (log) => `
-        <tr>
-          <td>${log.timestamp || log.created_at || ""}</td>
-          <td>${log.action || ""}</td>
-          <td>${log.actor || ""}</td>
-          <td>${log.old_status || ""} &rarr; <strong>${log.new_status || ""}</strong></td>
-          <td>${log.note || ""}</td>
-        </tr>`
-      )
-      .join("");
+      const rows = logs
+        .map(
+          (log) => `
+          <tr>
+            <td>${log.timestamp || log.created_at || ""}</td>
+            <td>${log.action || ""}</td>
+            <td>${log.actor || ""}</td>
+            <td>${log.old_status || ""} &rarr; <strong>${log.new_status || ""}</strong></td>
+            <td>${log.note || ""}</td>
+          </tr>`
+        )
+        .join("");
 
-    showResult(
-      "track-result",
-      `${renderWorkflowStepper(d.status)}
-       <div class="summary-grid">
-         <div><strong>Dossier Code:</strong> ${d.dossier_code}</div>
-         <div><strong>Current Status:</strong> <span class="badge badge-${d.status}">${d.status}</span></div>
-         <div><strong>Applicant:</strong> ${d.full_name || ""}</div>
-         <div><strong>Email:</strong> ${d.email || ""}</div>
-         <div><strong>Procedure:</strong> ${d.procedure_type || ""}</div>
-         <div><strong>Department:</strong> ${d.department || ""}</div>
-       </div>
-       <h3 style="margin-top:16px; font-size:1rem; color:#1e3a8a;">Processing History (ProcessingLogs)</h3>
-       <table class="logs-table">
-         <thead>
-           <tr>
-             <th>Timestamp</th>
-             <th>Action</th>
-             <th>Actor</th>
-             <th>Status Change</th>
-             <th>Note</th>
-           </tr>
-         </thead>
-         <tbody>${rows || '<tr><td colspan="5">No processing logs recorded yet.</td></tr>'}</tbody>
-       </table>`,
-      "success"
-    );
-  } catch (err) {
-    showResult("track-result", `<strong>Error:</strong> ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
-});
+      showResult(
+        "track-result",
+        `${renderWorkflowStepper(d.status)}
+         <div class="summary-grid">
+           <div><strong>Dossier Code:</strong> ${d.dossier_code}</div>
+           <div><strong>Current Status:</strong> <span class="badge badge-${d.status}">${d.status}</span></div>
+           <div><strong>Applicant:</strong> ${d.full_name || ""}</div>
+           <div><strong>Email:</strong> ${d.email || ""}</div>
+           <div><strong>Procedure:</strong> ${d.procedure_type || ""}</div>
+           <div><strong>Department:</strong> ${d.department || ""}</div>
+         </div>
+         <h3 style="margin-top:16px; font-size:1rem; color:#1e3a8a;">Processing History (ProcessingLogs)</h3>
+         <table class="logs-table">
+           <thead>
+             <tr>
+               <th>Timestamp</th>
+               <th>Action</th>
+               <th>Actor</th>
+               <th>Status Change</th>
+               <th>Note</th>
+             </tr>
+           </thead>
+           <tbody>${rows || '<tr><td colspan="5">No processing logs recorded yet.</td></tr>'}</tbody>
+         </table>`,
+        "success"
+      );
+    } catch (err) {
+      showResult("track-result", `<strong>Error:</strong> ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
 
-// --- TAB 3: OFFICER REVIEW ---
-document.getElementById("review-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const code = document.getElementById("review_code").value.trim();
-  const btn = document.getElementById("review-btn");
-  btn.disabled = true;
-  showResult("review-result", "Sending SendTaskSuccess callback to Step Functions...");
+// --- OFFICER REVIEW PORTAL (officer.html) ---
+const reviewForm = document.getElementById("review-form");
+if (reviewForm) {
+  reviewForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const officerKey = document.getElementById("officer_key").value.trim();
+    const code = document.getElementById("review_code").value.trim();
+    const btn = document.getElementById("review-btn");
+    btn.disabled = true;
+    showResult("review-result", "Sending authenticated SendTaskSuccess callback to Step Functions...");
 
-  try {
-    const payload = {
-      decision: document.getElementById("decision").value,
-      actor: document.getElementById("actor").value.trim(),
-      note: document.getElementById("note").value.trim(),
-    };
+    try {
+      const payload = {
+        decision: document.getElementById("decision").value,
+        actor: document.getElementById("actor").value.trim(),
+        note: document.getElementById("note").value.trim(),
+      };
 
-    const data = await submitReviewDecision(code, payload);
+      const data = await submitReviewDecision(code, payload, officerKey);
 
-    showResult(
-      "review-result",
-      `<strong>${data.message}</strong><br/>
-       Dossier Code: <strong>${data.dossier_code}</strong> &nbsp;
-       <span class="badge badge-${data.decision}">${data.decision}</span>
-       <div class="quick-actions">
-         <button type="button" class="btn btn-secondary" onclick="quickTrack('${data.dossier_code}')">
-           View Updated Status &amp; Logs
-         </button>
-       </div>`,
-      "success"
-    );
-  } catch (err) {
-    showResult("review-result", `<strong>Error:</strong> ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
-});
+      showResult(
+        "review-result",
+        `<strong>${data.message}</strong><br/>
+         Dossier Code: <strong>${data.dossier_code}</strong> &nbsp;
+         <span class="badge badge-${data.decision}">${data.decision}</span>
+         <div class="quick-actions">
+           <a class="btn btn-secondary" href="index.html?code=${encodeURIComponent(data.dossier_code)}">
+             View Updated Status &amp; Logs
+           </a>
+         </div>`,
+        "success"
+      );
+    } catch (err) {
+      showResult("review-result", `<strong>Error:</strong> ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
 
-// Nút chuyển nhanh sau khi nộp/duyệt (rất tiện khi quay video demo & vấn đáp)
+// Nút chuyển nhanh sang tab Track Status trên index.html
 window.quickTrack = (code) => {
-  document.getElementById("track_code").value = code;
+  const input = document.getElementById("track_code");
+  if (!input || !trackForm) return;
+  input.value = code;
   switchTab("track-tab");
-  document.getElementById("track-form").dispatchEvent(new Event("submit"));
+  trackForm.dispatchEvent(new Event("submit"));
 };
 
-window.quickReview = (code) => {
-  document.getElementById("review_code").value = code;
-  switchTab("review-tab");
-};
+// Tự động tra cứu nếu mở index.html?code=HS-... từ cổng Cán bộ
+const urlCode = new URLSearchParams(window.location.search).get("code");
+if (urlCode && trackForm) {
+  window.quickTrack(urlCode.trim());
+}

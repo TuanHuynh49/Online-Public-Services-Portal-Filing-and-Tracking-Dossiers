@@ -8,3 +8,4 @@ attachments_bucket_name  = "osp-dossiers-your-unique-suffix"
 web_portal_bucket_name   = "osp-portal-web-your-unique-suffix"
 log_retention_days       = 14
 operator_alert_topic_arn = ""
+officer_api_key          = "REPLACE_WITH_OFFICER_SECRET_KEY"
