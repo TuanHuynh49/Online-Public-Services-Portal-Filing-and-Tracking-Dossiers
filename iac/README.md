@@ -7,10 +7,10 @@ Declarative Terraform HCL configuration recreating the complete Online Public Se
 | File | Responsibility |
 |---|---|
 | `providers.tf` | Terraform `>= 1.5`, AWS provider (`us-east-1`), automatic `default_tags` (`Project`, `Owner`) |
-| `variables.tf` | Parameterized inputs (`lab_role_arn`, bucket names, `log_retention_days`, optional alert SNS) |
-| `storage.tf` | DynamoDB (`Dossiers`, `ProcessingLogs`), S3 private + CORS, S3 Static Website, SNS topic |
-| `compute.tf` | 5 Python 3.12 Lambda functions + Step Functions `osp-dossier-workflow` (reusing `var.lab_role_arn`) |
-| `api_gateway.tf` | HTTP API Gateway v2 (`OnlinePublicServicesAPI`), 4 routes, `$default` AutoDeploy, CORS |
+| `variables.tf` | Parameterized inputs (`lab_role_arn`, bucket names, `log_retention_days`, sensitive `officer_api_key`, optional alert SNS) |
+| `storage.tf` | DynamoDB (`Dossiers` + GSI `status-updated_at-index`, `ProcessingLogs`), S3 private + CORS, S3 Static Website |
+| `compute.tf` | 5 Python 3.12 Lambda functions, SNS topic `DossierNotifications`, Step Functions `osp-dossier-workflow` (reusing `var.lab_role_arn`) |
+| `api_gateway.tf` | HTTP API Gateway v2 (`OnlinePublicServicesAPI`), 6 routes, `$default` AutoDeploy, CORS (`X-Officer-Key`) |
 | `monitoring.tf` | 6 CloudWatch Log Groups (14-day retention), `osp-portal-dashboard`, 3 error Alarms |
 | `outputs.tf` | `api_base_url`, `web_portal_url`, `attachments_bucket_name`, `state_machine_arn`, `notifications_topic_arn`, `dashboard_name` |
 | `terraform.tfvars.example` | Safe placeholder variable template (no real Account IDs) |
@@ -65,9 +65,12 @@ aws s3 sync ../web s3://<web_portal_bucket_name> --delete --region us-east-1
 
 Empty both S3 buckets first, run `terraform destroy`, and optionally remove the two pre-created S3 buckets:
 
+> **Note on S3 Versioning:** Because `<attachments_bucket_name>` has Versioning enabled, `aws s3 rm --recursive` leaves object versions and delete markers behind. Use the **Empty** button in the **Amazon S3 Console** for `<attachments_bucket_name>` before running `aws s3 rb`.
+
 ```bash
-aws s3 rm s3://<attachments_bucket_name> --recursive --region us-east-1
+# Empty the static website bucket (non-versioned)
 aws s3 rm s3://<web_portal_bucket_name> --recursive --region us-east-1
+# Empty <attachments_bucket_name> (versioned) via S3 Console -> Empty
 cd iac
 terraform destroy
 # Optional: remove the two pre-created empty buckets

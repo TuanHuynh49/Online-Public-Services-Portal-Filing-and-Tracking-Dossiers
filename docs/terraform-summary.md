@@ -10,9 +10,9 @@ Tài liệu này tổng hợp toàn bộ tài nguyên AWS đang được khai b�
 |---|---|
 | `providers.tf` | Cấu hình Terraform `>= 1.5.0`, AWS Provider `~> 5.0`, region theo `var.aws_region` và `default_tags` (`Project`, `Owner`). |
 | `variables.tf` | Khai báo các biến đầu vào và điều kiện kiểm tra (`validation`) phù hợp với AWS Learner Lab. |
-| `storage.tf` | Khai báo 2 bảng DynamoDB, cấu hình S3 bucket lưu file đính kèm và cấu hình S3 Static Website Hosting cho frontend. |
+| `storage.tf` | Khai báo 2 bảng DynamoDB (kèm GSI `status-updated_at-index`), cấu hình S3 bucket lưu file đính kèm và cấu hình S3 Static Website Hosting cho frontend. |
 | `compute.tf` | Đóng gói và triển khai 5 hàm Lambda (Python 3.12), SNS Topic và Step Functions State Machine. |
-| `api_gateway.tf` | Khai báo HTTP API Gateway v2, stage `$default`, 4 routes, integrations và quyền invoke Lambda. |
+| `api_gateway.tf` | Khai báo HTTP API Gateway v2, stage `$default`, 6 routes, integrations và quyền invoke Lambda. |
 | `monitoring.tf` | Khai báo 6 CloudWatch Log Groups, 1 CloudWatch Dashboard và 3 CloudWatch Alarms. |
 | `outputs.tf` | Xuất các giá trị đầu ra quan trọng sau khi `terraform apply`. |
 | `terraform.tfvars.example` | File mẫu các biến cấu hình đầu vào. |
@@ -30,7 +30,7 @@ Tài liệu này tổng hợp toàn bộ tài nguyên AWS đang được khai b�
 | `web_portal_bucket_name` | *(bắt buộc nhập)* | Tên S3 bucket hosting static website frontend. |
 | `log_retention_days` | `14` | Chỉ nhận `7` hoặc `14` ngày. |
 | `operator_alert_topic_arn` | `""` | Tùy chọn SNS Topic ARN để nhận cảnh báo từ CloudWatch Alarms. |
-| `officer_api_key` | `""` | `sensitive = true`; khóa xác thực header `X-Officer-Key` cho endpoint duyệt hồ sơ `/review` (không lưu secret trong Git). |
+| `officer_api_key` | `""` | `sensitive = true`; khóa xác thực header `X-Officer-Key` cho cả 3 endpoint cán bộ (`GET /officer/dossiers`, `GET .../attachment`, `POST .../review`; không lưu secret trong Git). |
 
 ---
 
@@ -39,6 +39,7 @@ Tài liệu này tổng hợp toàn bộ tài nguyên AWS đang được khai b�
 ### 3.1. Amazon DynamoDB (2 bảng, `PAY_PER_REQUEST`, `deletion_protection_enabled = false`)
 1. **`Dossiers`** (`aws_dynamodb_table.dossiers`)
    - **Partition Key:** `dossier_code` (`S`)
+   - **Global Secondary Index:** `status-updated_at-index` (`hash_key = "status"`, `range_key = "updated_at"`, `projection_type = "ALL"`) — giúp Cổng Cán bộ truy vấn danh sách hồ sơ theo trạng thái bằng `Query` thay vì `Scan`.
    - Lưu thông tin chính, trạng thái hiện tại, danh sách file đính kèm và `task_token` của Step Functions.
 2. **`ProcessingLogs`** (`aws_dynamodb_table.processing_logs`)
    - **Partition Key:** `dossier_code` (`S`)
@@ -74,7 +75,7 @@ Terraform tự động nén từng file `lambda/<tên>/lambda_function.py` vào 
 | `submit` | `osp-submit` | `DOSSIERS_TABLE`, `LOGS_TABLE`, `BUCKET_NAME`, `STATE_MACHINE_ARN`, `ALLOWED_ORIGIN` | Lưu hồ sơ mới vào DynamoDB và kích hoạt Step Functions. |
 | `track` | `osp-track` | `DOSSIERS_TABLE`, `LOGS_TABLE`, `ALLOWED_ORIGIN` | Tra cứu thông tin hồ sơ và lịch sử xử lý. |
 | `update_status` | `osp-update-status` | `DOSSIERS_TABLE`, `LOGS_TABLE`, `SNS_TOPIC_ARN` | Cập nhật trạng thái, ghi log và publish SNS (chạy trong Step Functions). |
-| `review_decision` | `osp-review-decision` | `DOSSIERS_TABLE`, `ALLOWED_ORIGIN`, `OFFICER_API_KEY` | Xác thực header `X-Officer-Key` (`401` nếu thiếu/sai), nhận quyết định duyệt/từ chối và gọi `SendTaskSuccess` đánh thức Step Functions. |
+| `review_decision` | `osp-review-decision` | `DOSSIERS_TABLE`, `ATTACHMENTS_BUCKET`, `ALLOWED_ORIGIN`, `OFFICER_API_KEY` | Xác thực header `X-Officer-Key` (`401` nếu thiếu/sai); xử lý `GET /officer/dossiers` (truy vấn GSI, lọc `task_token`), `GET /dossiers/{dossier_code}/attachment` (ký Presigned GET URL 300s xem PDF riêng tư) và `POST .../review` (gọi `SendTaskSuccess`, xóa `task_token`). |
 
 ### 4.3. AWS Step Functions
 - **`osp-dossier-workflow`** (`aws_sfn_state_machine.dossier_workflow`, `type = "STANDARD"`):
@@ -88,7 +89,7 @@ Terraform tự động nén từng file `lambda/<tên>/lambda_function.py` vào 
 - **HTTP API v2:** `OnlinePublicServicesAPI` (`aws_apigatewayv2_api.osp_api`)
   - **CORS:** Cho phép `local.allowed_origin`, methods `GET`, `POST`, `OPTIONS`, headers `Content-Type` và `X-Officer-Key`, `max_age = 3000`.
 - **Stage:** `$default` (`auto_deploy = true`).
-- **4 Routes (`AWS_PROXY`, `payload_format_version = "2.0"`, `timeout_milliseconds = 30000`):**
+- **6 Routes (`AWS_PROXY`, `payload_format_version = "2.0"`, `timeout_milliseconds = 30000`):**
 
 | Route Key | Lambda đích | `aws_lambda_permission` (`source_arn`) |
 |---|---|---|
@@ -96,6 +97,8 @@ Terraform tự động nén từng file `lambda/<tên>/lambda_function.py` vào 
 | `POST /dossiers` | `osp-submit` | `${execution_arn}/*/*/dossiers` |
 | `GET /dossiers/{dossier_code}` | `osp-track` | `${execution_arn}/*/*/dossiers/{dossier_code}` |
 | `POST /dossiers/{dossier_code}/review` | `osp-review-decision` | `${execution_arn}/*/*/dossiers/{dossier_code}/review` |
+| `GET /officer/dossiers` | `osp-review-decision` | `${execution_arn}/*/*/officer/dossiers` |
+| `GET /dossiers/{dossier_code}/attachment` | `osp-review-decision` | `${execution_arn}/*/*/dossiers/{dossier_code}/attachment` |
 
 ---
 
