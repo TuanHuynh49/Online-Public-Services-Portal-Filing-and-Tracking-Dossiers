@@ -1,12 +1,13 @@
 # DynamoDB Schema
 
-The system uses two Amazon DynamoDB tables in region `us-east-1` to store dossier information and processing history (NoSQL model). All resources are tagged `Project = Online-Public-Services-Portal`, `Owner = 24110082`.
+The system uses two Amazon DynamoDB tables (`PAY_PER_REQUEST`) in region `us-east-1` to store dossier information and processing history (NoSQL model). All resources are tagged `Project = Online-Public-Services-Portal`, `Owner = 24110143-24110082`.
 
 ## 1. Table `Dossiers`
 
 Stores the main information and the current status of each public service dossier.
 
 - **Partition Key:** `dossier_code` (String)
+- **Global Secondary Index (`status-updated_at-index`):** Partition Key `status` (String), Sort Key `updated_at` (String), Projection `ALL` — enables the Officer Review Portal (`GET /officer/dossiers?status=...`) to query pending or historical dossiers efficiently via `Query` without scanning the full table.
 
 | Attribute | Description |
 |---|---|
@@ -42,19 +43,18 @@ Stores the history of processing events for each dossier. Keeping the history in
 
 ## 3. Attachment storage
 
-PDF and image files are not stored in DynamoDB. The file content is stored in Amazon S3 (private bucket `osp-dossiers-24110082-bucket`), while `attachments` in `Dossiers` stores the file name and the S3 Object Key that reference the corresponding file.
+PDF attachments (`<= 5 MB`) are not stored in DynamoDB. Binary file contents are stored in Amazon S3 (private bucket `osp-dossiers-24110082-bucket` with Block All Public Access, SSE-S3 `AES256` + Bucket Key, and Versioning), while `attachments` in `Dossiers` stores the `file_name` and `s3_key` (`uploads/<uuid>-<file_name>`). Citizens upload via short-lived (300s) Presigned PUT URLs, and authenticated officers preview PDFs via short-lived (300s, `inline`) Presigned GET URLs (`GET /dossiers/{dossier_code}/attachment`).
 
 ## 4. How the tables are used
 
 | Flow | Use of the tables |
 |---|---|
-| Dossier submission | Lambda generates `dossier_code` and saves the initial record to `Dossiers`, then triggers Step Functions |
-| Processing and notification | At each step Lambda updates `status` in `Dossiers` and writes an event to `ProcessingLogs`; at the review step the `task_token` is stored so the workflow can continue after the officer's decision |
-| Lookup | The user enters `dossier_code`; Lambda reads `Dossiers` and returns the status together with the processing history from `ProcessingLogs` |
+| Dossier submission | `osp-submit` generates `dossier_code`, saves the initial record to `Dossiers`, writes `SUBMIT` to `ProcessingLogs`, and starts Step Functions |
+| Processing and notification | At each workflow step `osp-update-status` updates `status` and `updated_at` in `Dossiers`, appends an event to `ProcessingLogs`, and publishes to SNS; at `UNDER_REVIEW`, `task_token` is saved |
+| Officer queue & PDF preview | `osp-review-decision` verifies `X-Officer-Key`, queries `Dossiers` via GSI `status-updated_at-index` (stripping `task_token`), and signs a 300s Presigned GET URL from `attachments[0].s3_key` |
+| Officer decision | `osp-review-decision` reads `task_token`, calls `SendTaskSuccess`, and executes `REMOVE task_token` to block duplicate reviews (`HTTP 400`) |
+| Citizen lookup | `osp-track` reads `Dossiers` (stripping `task_token`) and queries paginated history from `ProcessingLogs` |
 
-## 5. Initialization
+## 5. Provisioning (Terraform IaC)
 
-Both tables were created in the AWS Management Console:
-
-- `Dossiers`: Partition Key `dossier_code` (String).
-- `ProcessingLogs`: Partition Key `dossier_code` (String), Sort Key `event_id` (String).
+Both tables (including the `status-updated_at-index` GSI on `Dossiers`) are declared and managed via Terraform in `iac/storage.tf` (`PAY_PER_REQUEST`, `deletion_protection_enabled = false`).
