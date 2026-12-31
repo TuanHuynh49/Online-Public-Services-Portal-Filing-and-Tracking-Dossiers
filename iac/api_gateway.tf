@@ -43,6 +43,28 @@ locals {
 
       description = "Integration for dossier review decision"
     }
+
+    officer_dossiers = {
+      route_key     = "GET /officer/dossiers"
+      invoke_arn    = aws_lambda_function.review_decision.invoke_arn
+      function_name = aws_lambda_function.review_decision.function_name
+
+      statement_id = "allow-apigw-officer-dossiers-list"
+      source_arn   = "${aws_apigatewayv2_api.osp_api.execution_arn}/*/*/officer/dossiers"
+
+      description = "Authenticated officer queue listing via Dossiers GSI"
+    }
+
+    officer_attachment = {
+      route_key     = "GET /dossiers/{dossier_code}/attachment"
+      invoke_arn    = aws_lambda_function.review_decision.invoke_arn
+      function_name = aws_lambda_function.review_decision.function_name
+
+      statement_id = "allow-apigw-officer-dossier-attachment"
+      source_arn   = "${aws_apigatewayv2_api.osp_api.execution_arn}/*/*/dossiers/{dossier_code}/attachment"
+
+      description = "Authenticated officer Presigned GET URL for private S3 PDF"
+    }
   }
 }
 

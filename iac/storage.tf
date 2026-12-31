@@ -13,6 +13,23 @@ resource "aws_dynamodb_table" "dossiers" {
     type = "S"
   }
 
+  attribute {
+    name = "status"
+    type = "S"
+  }
+
+  attribute {
+    name = "updated_at"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "status-updated_at-index"
+    hash_key        = "status"
+    range_key       = "updated_at"
+    projection_type = "ALL"
+  }
+
   deletion_protection_enabled = false
 
   tags = {
