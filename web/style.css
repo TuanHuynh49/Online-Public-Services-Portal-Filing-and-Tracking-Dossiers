@@ -220,6 +220,7 @@ label {
 }
 
 input[type="text"],
+input[type="password"],
 input[type="tel"],
 input[type="email"],
 select,
@@ -460,32 +461,10 @@ textarea:focus {
   font-weight: 700;
 }
 
-/* ---------- Footer ---------- */
-.footer {
-  text-align: center;
-  padding: 16px;
-  font-size: 0.82rem;
-  color: var(--text-muted);
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
 }
-
-/* ---------- Responsive ---------- */
-@media (max-width: 640px) {
-
-  .form-grid,
-  .summary-grid,
-  .stepper {
-    grid-template-columns: 1fr;
-  }
-
-  .search-bar {
-    flex-direction: column;
-  }
-
-  .card {
-    padding: 18px;
-  }
-}
-
 
 /* ---------- Footer ---------- */
 .footer {

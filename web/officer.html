@@ -12,32 +12,70 @@
   <!-- Header: Cổng duyệt hồ sơ riêng cho Cán bộ -->
   <header class="hero">
     <div class="hero-inner">
-      <div class="hero-badge">Authorized Officer Access · X-Officer-Key · Step Functions SendTaskSuccess</div>
+      <div class="hero-badge">Authorized Officer Access · X-Officer-Key · DynamoDB GSI · Presigned PDF Preview</div>
       <h1>Officer Review Portal</h1>
-      <p>Internal Administrative Review &amp; Approval Workflow (Protected Endpoint)</p>
+      <p>Internal Administrative Queue, Dossier Inspection &amp; Approval Workflow (Protected Endpoints)</p>
     </div>
   </header>
 
   <main class="container">
-    <section id="review-tab" class="tab-content active card">
+    <!-- Card 1: Xác thực & Hàng đợi hồ sơ chờ thẩm định (DynamoDB GSI) -->
+    <section id="queue-section" class="card" style="margin-bottom: 20px;">
       <div class="card-header">
         <div>
-          <h2>Officer Review Decision</h2>
+          <h2>1. Officer Access &amp; Pending Dossiers Queue</h2>
           <p class="subtitle">
-            Requires a valid <code>X-Officer-Key</code> header to resume the paused AWS Step Functions workflow via
-            <code>SendTaskSuccess</code>.
+            Enter <code>X-Officer-Key</code> once to load dossiers via DynamoDB GSI (<code>status-updated_at-index</code>),
+            inspect applicant details, and open private S3 PDF attachments via short-lived Presigned GET URLs.
           </p>
         </div>
         <span class="pill-tag pill-officer">Officer Panel</span>
       </div>
 
-      <form id="review-form" class="form-grid">
+      <div class="form-grid">
         <div class="field field-full">
           <label for="officer_key">Officer Access Key (<code>X-Officer-Key</code>) <span class="req">*</span></label>
           <input type="password" id="officer_key" placeholder="Enter authorized officer access key" autocomplete="off"
             required />
         </div>
 
+        <div class="field">
+          <label for="queue_status">Filter Dossier Status</label>
+          <select id="queue_status">
+            <option value="UNDER_REVIEW" selected>UNDER_REVIEW — Waiting for Officer</option>
+            <option value="APPROVED">APPROVED — Approved Dossiers</option>
+            <option value="REJECTED">REJECTED — Rejected Dossiers</option>
+            <option value="SUBMITTED">SUBMITTED — Newly Submitted</option>
+          </select>
+        </div>
+
+        <div class="field" style="justify-content: flex-end;">
+          <button type="button" class="btn btn-primary" id="load-queue-btn">
+            Load Dossiers
+          </button>
+        </div>
+      </div>
+
+      <div id="queue-result" class="result-box hidden"></div>
+
+      <!-- Khung chi tiết người nộp & xem tệp PDF của hồ sơ đang chọn -->
+      <div id="dossier-detail-box" class="result-box hidden"></div>
+    </section>
+
+    <!-- Card 2: Biểu mẫu ra quyết định thẩm định (SendTaskSuccess) -->
+    <section id="review-tab" class="tab-content active card">
+      <div class="card-header">
+        <div>
+          <h2>2. Officer Review Decision</h2>
+          <p class="subtitle">
+            Select a dossier from the queue above or enter a code directly to resume the paused Step Functions workflow via
+            <code>SendTaskSuccess</code>.
+          </p>
+        </div>
+        <span class="pill-tag">SendTaskSuccess</span>
+      </div>
+
+      <form id="review-form" class="form-grid">
         <div class="field">
           <label for="review_code">Dossier Code <span class="req">*</span></label>
           <input type="text" id="review_code" placeholder="e.g., HS-FF45B593EE7E" required />
@@ -65,6 +103,9 @@
         <div class="field-full form-actions">
           <button type="submit" class="btn btn-primary" id="review-btn">
             Submit Decision
+          </button>
+          <button type="button" class="btn btn-secondary" id="quick-view-pdf-btn" style="margin-left: 8px;">
+            View PDF Attachment
           </button>
         </div>
       </form>

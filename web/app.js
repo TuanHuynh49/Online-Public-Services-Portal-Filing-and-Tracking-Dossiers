@@ -57,6 +57,15 @@ if (attachmentInput) {
   });
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function showResult(elementId, html, type = "") {
   const box = document.getElementById(elementId);
   box.className = `result-box ${type}`;
@@ -126,6 +135,38 @@ async function submitReviewDecision(dossierCode, payload, officerKey) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${res.status})`);
   return data;
+}
+
+// Hàng đợi Cán bộ: lấy danh sách hồ sơ theo trạng thái qua DynamoDB GSI (yêu cầu X-Officer-Key)
+async function fetchOfficerDossiers(statusFilter, officerKey) {
+  const res = await fetch(
+    `${API_BASE_URL}/officer/dossiers?status=${encodeURIComponent(statusFilter)}`,
+    {
+      method: "GET",
+      headers: {
+        "X-Officer-Key": officerKey,
+      },
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${res.status})`);
+  return data; // { status, count, dossiers }
+}
+
+// Xem PDF riêng tư: xin Presigned GET URL ngắn hạn (300s) từ Lambda (yêu cầu X-Officer-Key)
+async function fetchAttachmentPreviewUrl(dossierCode, officerKey) {
+  const res = await fetch(
+    `${API_BASE_URL}/dossiers/${encodeURIComponent(dossierCode)}/attachment`,
+    {
+      method: "GET",
+      headers: {
+        "X-Officer-Key": officerKey,
+      },
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${res.status})`);
+  return data; // { dossier_code, file_name, s3_key, download_url, expires_in }
 }
 
 // ==========================================================================
@@ -278,6 +319,180 @@ if (trackForm) {
 }
 
 // --- OFFICER REVIEW PORTAL (officer.html) ---
+let loadedOfficerDossiers = {};
+
+function renderOfficerDossierDetail(d) {
+  const attachments = Array.isArray(d.attachments) ? d.attachments : [];
+  const fileName = attachments.length > 0 ? attachments[0].file_name || "dossier.pdf" : "No attachment";
+  const hasPdf = attachments.length > 0 && Boolean(attachments[0].s3_key);
+  const safeCode = escapeHtml(d.dossier_code);
+
+  showResult(
+    "dossier-detail-box",
+    `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+       <strong style="color:#1e3a8a; font-size:1rem;">Selected Dossier Details: ${safeCode}</strong>
+       <span class="badge badge-${escapeHtml(d.status)}">${escapeHtml(d.status)}</span>
+     </div>
+     <div class="summary-grid">
+       <div><strong>Full Name:</strong> ${escapeHtml(d.full_name)}</div>
+       <div><strong>Phone:</strong> ${escapeHtml(d.phone)}</div>
+       <div><strong>Email:</strong> ${escapeHtml(d.email)}</div>
+       <div><strong>Procedure:</strong> ${escapeHtml(d.procedure_type)}</div>
+       <div><strong>Department:</strong> ${escapeHtml(d.department)}</div>
+       <div><strong>Submitted At:</strong> ${escapeHtml(d.submitted_at || d.updated_at || "")}</div>
+       <div style="grid-column: 1 / -1;"><strong>Attachment:</strong> ${escapeHtml(fileName)}</div>
+     </div>
+     <div class="quick-actions">
+       ${
+         hasPdf
+           ? `<button type="button" class="btn btn-primary" onclick="openDossierPdf('${safeCode}')">
+                View PDF (Presigned GET URL)
+              </button>`
+           : ""
+       }
+       <a class="btn btn-secondary" href="index.html?code=${encodeURIComponent(d.dossier_code)}" target="_blank" rel="noopener">
+         Open Full Tracking History
+       </a>
+     </div>`,
+    ""
+  );
+}
+
+window.selectOfficerDossier = (code) => {
+  const dossier = loadedOfficerDossiers[code];
+  const codeInput = document.getElementById("review_code");
+  if (codeInput) {
+    codeInput.value = code;
+  }
+  if (dossier) {
+    renderOfficerDossierDetail(dossier);
+  }
+  const detailBox = document.getElementById("dossier-detail-box");
+  if (detailBox) {
+    detailBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+};
+
+window.openDossierPdf = async (code) => {
+  const officerKey = (document.getElementById("officer_key")?.value || "").trim();
+  const targetCode = (code || document.getElementById("review_code")?.value || "").trim();
+  if (!officerKey) {
+    showResult("review-result", "<strong>Error:</strong> Please enter Officer Access Key first.", "error");
+    return;
+  }
+  if (!targetCode) {
+    showResult("review-result", "<strong>Error:</strong> Please select or enter a Dossier Code first.", "error");
+    return;
+  }
+  try {
+    const data = await fetchAttachmentPreviewUrl(targetCode, officerKey);
+    const opened = window.open(data.download_url, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      showResult(
+        "review-result",
+        `<strong>PDF Preview Ready (${escapeHtml(data.file_name)}):</strong>
+         Popup was blocked by browser &mdash;
+         <a href="${escapeHtml(data.download_url)}" target="_blank" rel="noopener noreferrer">
+           Click here to open PDF (expires in ${escapeHtml(data.expires_in)}s)
+         </a>`,
+        "success"
+      );
+    }
+  } catch (err) {
+    showResult("review-result", `<strong>Error:</strong> ${escapeHtml(err.message)}`, "error");
+  }
+};
+
+async function loadOfficerQueue() {
+  const officerKey = (document.getElementById("officer_key")?.value || "").trim();
+  const statusFilter = document.getElementById("queue_status")?.value || "UNDER_REVIEW";
+  const btn = document.getElementById("load-queue-btn");
+  if (!btn) return;
+  if (!officerKey) {
+    showResult("queue-result", "<strong>Error:</strong> Please enter Officer Access Key (<code>X-Officer-Key</code>).", "error");
+    return;
+  }
+
+  btn.disabled = true;
+  showResult("queue-result", `Querying DynamoDB GSI (${escapeHtml(statusFilter)})...`);
+
+  try {
+    const data = await fetchOfficerDossiers(statusFilter, officerKey);
+    const dossiers = Array.isArray(data.dossiers) ? data.dossiers : [];
+    loadedOfficerDossiers = {};
+    dossiers.forEach((d) => {
+      loadedOfficerDossiers[d.dossier_code] = d;
+    });
+
+    if (dossiers.length === 0) {
+      showResult(
+        "queue-result",
+        `<strong>No dossiers found</strong> with status <span class="badge badge-${escapeHtml(statusFilter)}">${escapeHtml(statusFilter)}</span>.`,
+        ""
+      );
+      return;
+    }
+
+    const rows = dossiers
+      .map((d) => {
+        const safeCode = escapeHtml(d.dossier_code);
+        const attName =
+          Array.isArray(d.attachments) && d.attachments.length > 0
+            ? escapeHtml(d.attachments[0].file_name || "PDF")
+            : "—";
+        return `
+          <tr>
+            <td><strong>${safeCode}</strong></td>
+            <td>${escapeHtml(d.full_name)}<br/><span style="color:#64748b;font-size:0.78rem;">${escapeHtml(d.email)}</span></td>
+            <td>${escapeHtml(d.procedure_type)}<br/><span style="color:#64748b;font-size:0.78rem;">${escapeHtml(d.department)}</span></td>
+            <td>${attName}</td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="btn btn-secondary" onclick="selectOfficerDossier('${safeCode}')">Inspect</button>
+              <button type="button" class="btn btn-secondary" onclick="openDossierPdf('${safeCode}')">PDF</button>
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    showResult(
+      "queue-result",
+      `<div style="margin-bottom:8px;">
+         Found <strong>${dossiers.length}</strong> dossier(s) in
+         <span class="badge badge-${escapeHtml(statusFilter)}">${escapeHtml(statusFilter)}</span>
+       </div>
+       <div class="table-wrap">
+         <table class="logs-table">
+           <thead>
+             <tr>
+               <th>Dossier Code</th>
+               <th>Applicant</th>
+               <th>Procedure / Dept</th>
+               <th>Attachment</th>
+               <th>Actions</th>
+             </tr>
+           </thead>
+           <tbody>${rows}</tbody>
+         </table>
+       </div>`,
+      "success"
+    );
+  } catch (err) {
+    showResult("queue-result", `<strong>Error:</strong> ${escapeHtml(err.message)}`, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+const loadQueueBtn = document.getElementById("load-queue-btn");
+if (loadQueueBtn) {
+  loadQueueBtn.addEventListener("click", loadOfficerQueue);
+}
+
+const quickViewPdfBtn = document.getElementById("quick-view-pdf-btn");
+if (quickViewPdfBtn) {
+  quickViewPdfBtn.addEventListener("click", () => window.openDossierPdf());
+}
+
 const reviewForm = document.getElementById("review-form");
 if (reviewForm) {
   reviewForm.addEventListener("submit", async (e) => {
@@ -299,9 +514,9 @@ if (reviewForm) {
 
       showResult(
         "review-result",
-        `<strong>${data.message}</strong><br/>
-         Dossier Code: <strong>${data.dossier_code}</strong> &nbsp;
-         <span class="badge badge-${data.decision}">${data.decision}</span>
+        `<strong>${escapeHtml(data.message)}</strong><br/>
+         Dossier Code: <strong>${escapeHtml(data.dossier_code)}</strong> &nbsp;
+         <span class="badge badge-${escapeHtml(data.decision)}">${escapeHtml(data.decision)}</span>
          <div class="quick-actions">
            <a class="btn btn-secondary" href="index.html?code=${encodeURIComponent(data.dossier_code)}">
              View Updated Status &amp; Logs
@@ -309,8 +524,13 @@ if (reviewForm) {
          </div>`,
         "success"
       );
+
+      // Tự động tải lại hàng đợi nếu cán bộ đã load danh sách trước đó
+      if (Object.keys(loadedOfficerDossiers).length > 0) {
+        setTimeout(() => loadOfficerQueue(), 1200);
+      }
     } catch (err) {
-      showResult("review-result", `<strong>Error:</strong> ${err.message}`, "error");
+      showResult("review-result", `<strong>Error:</strong> ${escapeHtml(err.message)}`, "error");
     } finally {
       btn.disabled = false;
     }
